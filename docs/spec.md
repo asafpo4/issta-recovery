@@ -15,7 +15,7 @@ When an Issta flight is disrupted, an AI agent prepares a repaired trip (flight,
 
 Bookings are **seeded** (about 1,000 travelers), built daily on **real** upcoming Israir flights from the airport feed, so real cancellations hit them. The daily seed only adds bookings.
 
-**Assumptions** (these cases are not handled): (1) A flight is disrupted once. The first cancellation, early departure or 2h+ delay is final; later updates are ignored. (2) Only direct Israir flights to or from Ben Gurion. (3) Flight duration is fixed: arrival delay equals departure delay. (4) All times are Israel time. (5) No strikes, and no refusals for religious, medical or security reasons. (6) Disruptions are handled in arrival order. (7) "Extraordinary circumstances" never apply.
+**Assumptions** (these cases are not handled): (1) A flight is disrupted once. The first cancellation, early departure or 2h+ delay is final; later updates are ignored. (2) Only direct international Israir flights to or from Ben Gurion (domestic Eilat flights follow separate regulations). (3) Flight duration is fixed: arrival delay equals departure delay. (4) All times are Israel time. (5) No strikes, and no refusals for religious, medical or security reasons. (6) Disruptions are handled in arrival order. (7) "Extraordinary circumstances" never apply.
 
 **Business assumptions** (not law): the 920 / 1,840 / 3,060 NIS package ticket price covers the whole ticket; food and transfer costs are fixed amounts; a refund before the trip also cancels the hotel, returns what was paid, and Issta bears the penalty.
 
@@ -48,10 +48,10 @@ flowchart LR
 
 | Service | Responsibility and owned data |
 |---|---|
-| `trips-service` | The Issta slice: traveler page and email (SES). Owns bookings, segments, hotel stays, disruptions, cases, offers, notifications |
+| `trips-service` | The Issta slice: traveler page and email (SES). Keeps only feed flights with bookings. Owns bookings, segments, hotel stays, disruptions, cases, offers, notifications |
 | `suppliers-sim` | Israir seat blocks, hotels (owns holds and reservations); the airline that sends schedule changes |
 | `agent-service` | LangGraph agent, legal rules engine, saga executor. No business data |
-| `flight-watcher` | Lambda: pulls data.gov.il every 15 min, normalizes, posts watched flights. No data |
+| `flight-watcher` | Lambda, every 15 min: queries data.gov.il (`CHOPER` = `6H`), drops domestic rows (`CHLOCCT` = `ISRAEL`), normalizes, posts the rest. No data |
 
 ## 5. AI in the product
 
@@ -71,9 +71,9 @@ flowchart LR
 
 | # | Functional requirement |
 |---|---|
-| FR1 | Every 15 min, merge duplicates (`6H890`, `6H 890`); delay is from ticket time. Rows disagree on cancellation: contact email, no offers; else most severe |
+| FR1 | Every 15 min, merge rows of one flight: number (`6H890` = `6H 890`), direction, scheduled time. Delay is from ticket time. Rows disagree on cancellation: contact email, no offers; else most severe |
 | FR2 | Airline webhooks (`CNL`, `TIM`) cover flights beyond the feed (3.5 days) |
-| FR3 | One disruption per flight, one case per affected booking and disruption; plan saved before holds, reused on retry |
+| FR3 | One disruption per flight (number, direction, scheduled time), one case per affected booking and disruption; plan saved before holds, reused on retry |
 | FR4 | Up to 2 held alternatives plus a refund, sent by email link. The choice is saved, then run (saga): undo a failed alternative, retry a failed cancellation, release unused holds |
 | FR5 | Every notification stored with `sent_at`, append-only (proof of notice) |
 
@@ -100,9 +100,9 @@ flowchart LR
 | Entity | Key fields |
 |---|---|
 | BOOKING | contact traveler (name, email), passenger_count, package price, status |
-| SEGMENT | flight_no, ticket departure and arrival, status (confirmed / time changed / cancelled) |
+| SEGMENT | flight_no, direction, ticket departure and arrival (the Ben Gurion one is the scheduled time), status (confirmed / time changed / cancelled) |
 | HOTEL_STAY | dates, price paid, policy (free-cancel deadline, penalty) |
-| DISRUPTION | flight_no, date, type, new_time, source, notice_at, allocation_plan |
+| DISRUPTION | flight_no, direction, scheduled_time, type, new_time, source, notice_at, allocation_plan |
 | CASE | status (`OPEN`, `OFFERED`, `CHOSEN`, `DONE`, `CONTACT`) |
 | OFFER, NOTIFICATION | kind, hold ids, cost, compensation, expires_at; channel, sent_at (append-only) |
 
