@@ -84,7 +84,7 @@ flowchart LR
 | Seat safety | Two holds on the last seat: one succeeds, one gets `409 Conflict` (enforced by a DB constraint) |
 | Errors | One JSON shape everywhere: `{"error": {code, message, details, request_id}}` |
 | Access | Traveler: long random one-case link that expires; choosing needs a button. Webhook and Lambda: secret key |
-| Network, data | Open outside: `trips-service`, SSH (keys only). AWS via the EC2 IAM role. No HTTPS in this demo. No secrets in git, no names or emails in Langfuse |
+| Network, data | Outside: `trips-service`, SSH (keys). RAGFlow port: private, t3.medium only. AWS: IAM role. No HTTPS in demo. No secrets in git, no names or emails in Langfuse |
 
 | Off the happy path | Behavior |
 |---|---|
@@ -114,13 +114,15 @@ Relations: BOOKING → 2 SEGMENT (outbound, return), 1 HOTEL_STAY, 1 CASE per di
 ```mermaid
 flowchart LR
     subgraph AWS["AWS us-east-1"]
-        L[EventBridge + Lambda] --> EC2["EC2 t3.xlarge, IAM role:<br/>trips, agent, suppliers-sim,<br/>Postgres, RAGFlow"] <--> M["SQS + DLQ,<br/>Bedrock, SES"]
+        L[EventBridge + Lambda] --> EC2["EC2 t3.medium, IAM role:<br/>trips, agent,<br/>suppliers-sim, Postgres"] <--> M["SQS + DLQ,<br/>Bedrock, SES"]
+        EC2 -->|private network| RF["EC2 t3.xlarge:<br/>RAGFlow only"]
     end
     GH[GitHub Actions] -->|CD| EC2
+    GH -->|CD| L
     EC2 --> LF[Langfuse cloud]
 ```
 
-- CI on every PR; CD on merge updates containers and Lambda, never RAGFlow. Prefix `asaf-issta-`; SES sandbox.
+- CI on every PR; CD on merge deploys only to the t3.medium and the Lambda, never the t3.xlarge. Prefix `asaf-issta-`; SES sandbox.
 
 ## 9. Test plan
 
