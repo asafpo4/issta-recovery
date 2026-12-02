@@ -1,0 +1,28 @@
+# Local only: Postgres and the moto server (a fake AWS, used for SQS later).
+# Start: docker compose up -d. Stop (keeps data): docker compose stop.
+# Values come from the root .env file (copy .env.example to .env first).
+
+services:
+  postgres:
+    image: postgres:17.12
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  moto:
+    image: motoserver/moto:5.2.6
+    ports:
+      - "127.0.0.1:${MOTO_PORT}:5000"
+
+volumes:
+  pgdata:

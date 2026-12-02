@@ -1,0 +1,281 @@
+# Issta Trip Rescue: implementation plan
+
+Written 02-12-2026. The design is `docs/spec.md` (approved 01-12-2026). This plan changes only the **order** of work, never the design or the closed decisions in `CLAUDE.md`. The lecturer asked (02-12-2026): everything runs locally first, and moves to AWS at a later stage.
+
+## Milestones
+
+| Milestone | Where | Window | Due |
+|---|---|---|---|
+| Step 0: Docker in WSL | Local | 02-12 | before PR 1 |
+| M1: core slice | Local | 02-12 to 05-12 | 05-12 (lecturer check) |
+| Bedrock check | Laptop | after M1, before M2 | 06-12 morning |
+| M2: AI and more rules | Local | 06-12 to 08-12 | 08-12 |
+| M3: move to AWS, finish rules | AWS | 09-12 to 12-12 | 12-12 (implementation) |
+| Buffer: review prep | AWS | 13-12 to 14-12 | 15-12 (review) |
+
+## How to read the hours
+
+Each PR has two numbers: **build** = my time to write the code and tests, run them and fix CI; **you** = your time to read, understand, run and merge the PR so you can defend it. We work one step at a time, so the elapsed time is about build + you. **After PR 1 and PR 2 we compare these estimates with what really happened and recalibrate the rest.**
+
+| Milestone | Build | You | Total |
+|---|---|---|---|
+| Step 0 + M1 | 8h | 13h | 21h |
+| Bedrock check + M2 | 7.5h | 12.5h | 20h |
+| M3 | 8.5h | 17.5h | 26h |
+
+## Ground rules
+
+- Every PR is a branch off `main` with its own tests. CI must be green before merge. No direct commits to `main`.
+- From M3 (merge = deploy): **merge only during a work session**, while the t3.medium is on.
+- If a PR changes the design, it updates `docs/spec.md` in the same PR.
+- No AWS resource in M1 or M2. In M3, you create each one, one runbook block at a time, after you approve it.
+
+## Built for the move: configuration only from `.env`
+
+The same code runs on the laptop and on the t3.medium; only the `.env` file differs.
+
+- Each service has `app/config.py` that reads every address, key and secret from environment variables (loaded from `.env`). No URL, key or secret in the code.
+- Each service commits a `.env.example` with placeholder values. `.env` is in `.gitignore`.
+- AWS credentials are **never** in `.env`: boto3 finds them by itself (your AWS profile on the laptop; the IAM role on the t3.medium).
+- On the t3.medium, CD writes each `.env` from GitHub secrets (M3).
+
+| Variable | Laptop | t3.medium |
+|---|---|---|
+| `DATABASE_URL` | local Postgres (compose) | Postgres in Docker on the machine |
+| `TRIPS_URL`, `AGENT_URL`, `SUPPLIERS_URL` | `http://127.0.0.1:<port>` | same |
+| `SQS_ENDPOINT_URL` | the local fake SQS | empty (real SQS) |
+| `JOBS_QUEUE_URL` | local queue URL | real queue URL |
+| `WEBHOOK_KEY` (webhook and Lambda), `DEMO_KEY` | any local value | from GitHub secrets |
+| `LLM_MODE` | `fake` or `bedrock` | `bedrock` |
+| `RAGFLOW_URL`, `RAGFLOW_API_KEY`, `RAGFLOW_DATASET_ID` | empty: fixed template | private address of RAGFlow |
+| `EMAIL_MODE`, `SES_SENDER`, `SES_VERIFIED_TO` | `store` (no send) | `ses` + your verified address |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` | your Langfuse project | same |
+
+## The queue
+
+**Recommendation**: a thin interface with **one** implementation, and the local endpoint chosen by `.env`.
+
+- `queue.py` in trips-service has `send_job(job)`; `queue.py` in agent-service has `receive_jobs()` and `delete_job(job)`. They use boto3 SQS calls.
+- **Locally**, boto3 talks to **moto server**, a fake SQS in a Docker container in `docker-compose.yml`, through `SQS_ENDPOINT_URL`. The tests use moto too (`mock_aws`), as the spec says.
+- **On AWS**, `SQS_ENDPOINT_URL` is empty, so boto3 talks to the real queue. No code change.
+- Considered: a queue table in Postgres. Rejected: it is a second code path that would be thrown away in M3.
+
+**Real SQS + DLQ comes in M3, PR 14.** M1 and M2 use one local queue with no DLQ. The "3 failed tries → DLQ" behavior is built in M2 (PR 10) against moto's redrive policy, then checked on real SQS in M3.
+
+**Risk of postponing the real SQS**: moto is close to SQS, not identical. What we cannot see until M3:
+- the IAM permissions of the instance role on the queues
+- the real visibility timeout and redrive to the DLQ after 3 receives
+- long polling
+- real duplicate deliveries (handled by the idempotency key: case + flight)
+
+So PR 14 includes one manual test on real SQS: send a job that always fails, and see it land in the DLQ.
+
+## Repo layout
+
+| Path | What |
+|---|---|
+| `services/trips-service/` | FastAPI, Jinja2 pages (offer, demo), owns bookings and cases |
+| `services/suppliers-sim/` | FastAPI, seat blocks, holds, hotels, the airline webhook sender |
+| `services/agent-service/` | FastAPI, legal rules, candidates, allocation, saga |
+| `lambdas/flight-watcher/` | Standard library + boto3 only; runs locally as a script in M2 |
+| `docker-compose.yml` | Local only: Postgres + moto server |
+| `scripts/dev.sh` | Local: install, create schemas, seed, start the 3 services |
+| `deploy/` | systemd units and `deploy.sh` (M3) |
+| `infra/README.md` | Runbook: AWS resources only (M3) |
+| `.github/workflows/` | `ci.yaml` (every PR, from M1), `deploy.yaml` (merge to `main`, from M3) |
+
+Each service has `pyproject.toml` + `uv.lock`, `app/`, `tests/`, `.env.example`, and a `schema.sql` run at startup (`CREATE ... IF NOT EXISTS`, one Postgres schema per service, no migration tool).
+
+---
+
+## Step 0: Docker in WSL (02-12, before PR 1)
+
+Today `docker` in the Ubuntu distro is only a Docker Desktop stub that says WSL integration is off. You enable it (Docker Desktop → Settings → Resources → WSL integration → Ubuntu). We verify in Ubuntu:
+
+| Command | Expected |
+|---|---|
+| `docker compose version` | A version line, no stub message |
+| `docker run --rm hello-world` | "Hello from Docker!" |
+
+If it cannot be fixed on day 1: Postgres installed natively in Ubuntu, and moto server run with `uv` (see Risks).
+
+---
+
+## M1: core slice, local (02-12 to 05-12)
+
+**Goal**: one cancellation goes end to end. The airline cancels, cases open, offers are held, the traveler chooses, and the case ends `DONE`.
+
+**Demo at the end**: on the laptop, open the demo page, pick a seeded flight, press "Cancel flight". `suppliers-sim` sends the `CNL` webhook. The page lists the cases, each with its stored notification text and offer link. Open a link and choose an alternative or the refund. The case shows `DONE`, and `suppliers-sim` shows the confirmed seat and released holds.
+
+**Runs with 2 commands**: `docker compose up -d` (Postgres, moto server), then `./scripts/dev.sh`.
+
+**Seeding (M1, PR 2)**: a fixture of real Israir international flights, saved once from data.gov.il (a read-only download from the laptop).
+
+> **Assumption (plan only, not proven): weekly schedule.** Each flight repeats every week on the same weekday and time. The feed alone cannot prove it: in the live feed, 108 of 117 flights appear only once in its 4 days.
+
+Seeding rules (the same in PR 2 and PR 15):
+
+| # | Rule |
+|---|---|
+| a | Trips of 4 to 11 nights. The outbound flight is inside the fixture (feed) window. The return is an arrival from the same destination, taken from the flights projected 7 days later (14 allowed). A traveler already abroad is allowed; the ~6-hour rule applies to the first flight that has not departed |
+| b | Projected flights are used **only** to create bookings and seat blocks. Detection does not change: the feed inside its window, the airline webhook beyond it. Missing never means cancelled |
+| c | Idempotent: each flight is marked as seeded and never seeded again. Cap: about 1,000 travelers |
+| d | Some bookings use `SES_VERIFIED_TO` (your verified address); the rest get fake `@example.com` addresses |
+| e | Demo only, a handful: bookings whose **outbound** flight is itself projected, +7 days (about 6 to 9 days from now) and +14 days (about 13 to 16 days from now), so the demo can show the 7-day and 14-day notice rules. Cancelled through the airline webhook (beyond the feed window) |
+
+The seed also creates Issta seat blocks with some free seats in `suppliers-sim` on the same flights.
+
+**Distance table**: the feed has no distance. `agent-service/app/rules/distances.csv` maps each destination code in the fixture to its great-circle km from Ben Gurion (computed once from airport coordinates, a few checked by hand). Unknown destination: no automatic offer, and the case goes to `CONTACT` (stored notification).
+
+| PR | Branch | Content | Main files | Tests | Hours (build / you) |
+|---|---|---|---|---|---|
+| 1 | `m1-skeleton-ci` | 3 FastAPI apps with `/health`, `config.py` + `.env.example`, the shared error shape, CI, compose file, spec line 16 change; commits this plan so the staff can see it | `services/*/app/{main,config,errors}.py`, `ci.yaml`, `docker-compose.yml`, `docs/spec.md`, `docs/plan.md` | `/health`; an unknown route returns the error shape | 1 / 1.5 |
+| 2 | `m1-seed-and-supplier` | Fixture + weekly schedule; trips data model + seed (rules a-e above); `suppliers-sim` seat blocks, holds (DB constraint), confirm, release, and "cancel flight" sending the `CNL` webhook | `trips-service/app/{models,seed}.py`, `fixtures/flights.json`, `suppliers-sim/app/{seats,airline}.py` | Seed twice gives the same rows; cap kept; return 4-11 nights later; 6h rule on the first undeparted flight; two holds on the last seat: one `201`, one `409`; webhook sent (HTTP mocked) | 2 / 3 |
+| 3 | `m1-disruption-cases` | Webhook endpoint (secret key); one disruption per flight, one case per booking; one job per flight to the queue | `trips-service/app/{webhooks,cases,queue}.py` | Wrong key `401`; duplicate `CNL` changes nothing; one job per flight (moto) | 1 / 1.5 |
+| 4 | `m1-agent-rules` | Queue consumer; cancellation rules (refund from the package table, compensation by notice time 14/7 days, distance tiers, amounts by year); candidates; ranking; deterministic allocation; holds; offers posted to trips | `agent-service/app/{queue,consumer,candidates,allocate,hold}.py`, `app/rules/`, `amounts.csv`, `distances.csv` | Table-driven rules; ranking; allocation (no split; all get a 1st option before any 2nd); hold conflict takes the next candidate (HTTP mocked) | 2 / 3.5 |
+| 5 | `m1-offer-choice-demo` | Offer page and choice (button, long random link); trips calls agent `execute`; saga happy path; demo page (own key) with cases and notifications | `trips-service/app/{pages,choice}.py`, `templates/`, `agent-service/app/saga.py`, `scripts/dev.sh` | Wrong link `404`; choosing twice changes nothing; saga confirms one hold and releases the others (HTTP mocked) | 2 / 3 |
+
+**Total M1**: build 8h + you 12.5h = about 20.5h (plus 0.5h of yours for Step 0).
+
+**If M1 runs late, drop in this order**: (1) the queue: trips calls agent over HTTP for now, and the queue comes in M2; (2) the seat race test (the DB constraint stays); (3) the return flight (outbound only).
+
+**Deferred from M1**: SES, Bedrock, explanations, guardrail, RAGFlow, Langfuse, the Lambda and EventBridge, delay and early departure, half compensation, hotels and cost checks, the expiry job, the 10-minute contact rule, saga rollback, DLQ, CD and AWS.
+
+**Not deferred** (minimum bar from day 1): CI on every PR, the error shape, tests with mocks, `.env` configuration.
+
+**AWS in M1**: none. Cost: $0.
+
+---
+
+## Bedrock check (after M1, before M2: 06-12 morning, 10 minutes)
+
+M2 depends on Bedrock, so we check it first: one `converse` call from the laptop with `amazon.nova-pro-v1:0` in `us-east-1`, using your AWS profile. Expected: a short text reply. Cost: a fraction of a cent. **You approve before it runs.** If it fails (access or permission), we fix it before PR 6, and PR 6 starts with `LLM_MODE=fake`.
+
+---
+
+## M2: AI and more rules, local (06-12 to 08-12)
+
+**Goal**: the AI feature (minimum bar) and the off-happy-path rules, all on the laptop.
+
+**Demo at the end**: cancel a flight and see the Langfuse trace (one per flight, a span per case). Switch Bedrock off (`LLM_MODE=fake` with a failing fake) and see the fallback allocation. Run the watcher script against the live feed. Send a 6h delay from the airline simulator and get offers. Let an offer expire, and a late click gets `409`.
+
+| PR | Content | Tests | Hours (build / you) |
+|---|---|---|---|
+| 6 | LangGraph `rules → candidates → allocate → check → hold`; Bedrock allocation (called from the laptop) with the fallback when Bedrock fails twice or the allocation is bad; Langfuse tracing (no names or emails) | Fake LLM: valid allocation; bad allocation goes to fallback; timeout goes to fallback | 2 / 3.5 |
+| 7 | Explain + guardrail; RAGFlow client with a fake in tests; with no RAGFlow (`RAGFLOW_URL` empty) or bad text after one retry: the fixed template with law sections | Guardrail rejects amounts, dates, uncited sections; wrong text → template | 1.5 / 2.5 |
+| 8 | `flight-watcher` code + feed normalizer in trips (FR1), run locally as a script against data.gov.il; trips down: one clear error, exit | Normalizer on real dirty rows; watcher with HTTP mocked (ok, connection refused) | 1.5 / 2.5 |
+| 9 | Delay (2h, 5-8h, 8h+), early departure (rights message only), half compensation (§6(b)), hotel late-arrival notice | Table-driven thresholds | 1 / 1.5 |
+| 10 | Expiry job (every 5 min), `OPEN` over 10 min: contact notification, saga rollback and retry with the saved plan, DLQ after 3 tries (moto redrive) | Expiry `409`; retry reuses the plan; rollback on a failed alternative; job in the DLQ | 1.5 / 2.5 |
+
+**Total M2**: build 7.5h + you 12.5h = about 20h.
+
+**AWS in M2**: no resource is created. Calling Bedrock from the laptop costs cents (first call: the Bedrock check above). Langfuse cloud project: free, created by you on the web.
+
+**Rule: if M2 ends early, pull PR 17 (hotel and cost checks, local logic only) into M2.** M3 is the weakest part (about 26 hours in 4 days).
+
+---
+
+## M3: move to AWS, finish rules (09-12 to 12-12)
+
+**Goal**: everything runs on AWS, deployed by CD, then the remaining rules. The AWS move comes **first** (PRs 11-16), so problems surface with days left.
+
+**Demo at the end**: merge a PR and see the deploy job go green. On `http://<elastic-ip>:8000/demo`, cancel a flight; get the email on your verified address; see the explanation citing law sections from RAGFlow; see the Lambda's runs in its logs.
+
+| PR | Content | Tests | Hours (build / you) |
+|---|---|---|---|
+| 11 | **Risk checks**: data.gov.il reached from AWS, RAGFlow API reached privately from the t3.medium, permissions, SES verify. Results written in the PR | Manual | 0.5 / 1.5 |
+| 12 | `infra/README.md` runbook + resources (table below); each block has a verify command and the expected result | Manual, per block | 0.5 / 3 |
+| 13 | CD: `deploy.yaml` + `deploy/deploy.sh` + 3 systemd units; the full clean-instance pipeline (see "What moved") | Health check ends the job; first run on the clean t3.medium, then re-run | 2 / 3 |
+| 14 | Real SQS + DLQ (only `.env` changes); SES email (`EMAIL_MODE=ses`, only your verified address) | moto and SES mocks unchanged; one manual DLQ test on real SQS | 1 / 1.5 |
+| 15 | Lambda deploy (zip + `update-function-code` via the t3.medium) + EventBridge schedule; seeding moves to the Lambda's post (Question 6: A), same rules a-e as PR 2, fixture no longer needed | Seed tests from PR 2 run on a posted feed; watcher tests from PR 8 unchanged | 1 / 2 |
+| 16 | RAGFlow: new dataset with the law text, `.env` points at its private address | Fake RAGFlow tests unchanged; one manual explain | 0.5 / 1.5 |
+| 17 | Hotel: extra nights abroad, penalty from the policy; cost checks (2,000 NIS, before-trip formula); 18:00 rule | Table-driven cost checks; hotel calls mocked | 2 / 3 |
+| 18 | 20 eval scenarios scored in Langfuse; CD smoke test sends a `CNL` | Smoke test in `deploy.yaml` | 1 / 2 |
+
+**Total M3**: build 8.5h + you 17.5h = about 26h. Most of your time here is AWS console work and runbook blocks. This is more than 4 days allow; see "Cut first" and the M2 rule about PR 17.
+
+**AWS resources (each one: you approve, you create)**
+
+| Resource | How | Cost (approx.) |
+|---|---|---|
+| Key pair `asaf-issta-key` | Console (AWS tutorial) | $0 |
+| Security group `asaf-issta-sg`: SSH from anywhere (key only; GitHub Actions runners have changing IPs and CD connects over SSH), 8000 | Console | $0 |
+| Inbound rule on `asaf-ragflow-sg` from `asaf-issta-sg` (RAGFlow port) | Console | $0 |
+| IAM role `asaf-issta-ec2-role`: our SQS queues, Bedrock (2 models), SES send, `lambda:UpdateFunctionCode` on `asaf-issta-flight-watcher` only | Console | $0 |
+| EC2 `asaf-issta-app`, t3.medium, gp3 30 GB | Console (AWS tutorial) | $0.042/h when on; disk ~$0.08/day always |
+| Elastic IP `asaf-issta-eip` | Console (CD tutorial, "Give the instance a fixed address") | ~$0.12/day, also while stopped |
+| SQS `asaf-issta-jobs` + `asaf-issta-jobs-dlq` | AWS CLI | ~$0 |
+| SES identity: your address | AWS CLI | $0 |
+| Lambda `asaf-issta-flight-watcher` + role `asaf-issta-lambda-role` (logs only); its secret set once as an env variable | AWS CLI | cents |
+| EventBridge schedule `asaf-issta-every-15m` | AWS CLI | ~$0 |
+| RAGFlow: one new dataset, nothing else touched | RAGFlow web UI | $0 |
+
+**Expected AWS cost, 09-12 to 15-12** (7 days; t3.medium on ~30h, RAGFlow t3.xlarge on ~10h at ~$0.17/h): Elastic IP ~$0.85, t3.medium disk ~$0.55, t3.medium ~$1.25, RAGFlow ~$1.70, Bedrock (M2 + M3), SQS, SES, Lambda: cents. **Total about $5.** The RAGFlow disk is already billed today, so it adds nothing new.
+
+**15-day rule**: RAGFlow was stopped 29-11, so it must start by 13-12. PR 11 starts it on 09-12.
+
+---
+
+## What moved (order only, decisions unchanged)
+
+| Item | Was | Now |
+|---|---|---|
+| CI on every PR | Stage 1 | M1, PR 1 |
+| `.env`-only configuration | (new) | M1, PR 1 |
+| Spec line 16: "seeded daily (add-only)" → "seeded at each start (add-only)" | First PR | M1, PR 1 |
+| Risk checks (data.gov.il from AWS, Bedrock, SES, RAGFlow private) | First | Bedrock: the Bedrock check, after M1 (from the laptop); the rest: M3, PR 11 |
+| Seeding from the Lambda's post (Question 6: A) | (open) | M3, PR 15; M1 seeds from the fixture with the same rules |
+| `docs/plan.md` committed | (new) | M1, PR 1 |
+| Runbook, IAM roles, Elastic IP, all AWS resources | Stage 1 | M3, PR 12 |
+| CD to EC2 and the Lambda | Stage 1 | M3, PRs 13 and 15 |
+| Clean-instance pipeline: clone, install uv, Docker, AWS CLI, `unzip`, `zip` (only if missing); write `.env` files from secrets; copy and enable the units; Postgres with `--restart unless-stopped`; health check | Stage 1 | M3, PR 13 |
+| Units with `After=docker.service`, `Restart=on-failure`, `RestartSec=5`; boot-safe health check | Stage 1 | M3, PR 13 |
+| Real SQS + DLQ, SES | Stage 1 / early | M3, PR 14 |
+
+## Cut first if time runs out (in this order)
+
+1. Eval scenarios: 20 → 5 (PR 18).
+2. The 18:00 "room needed tonight" rule (PR 17).
+3. Extra hotel nights abroad (PR 17; the late-arrival notice stays).
+4. Cost checks: keep only the 2,000 NIS cap (PR 17).
+5. CD smoke test (PR 18; the health check stays).
+6. Half compensation (PR 9).
+
+**Never cut** (course minimum bar): 2+ services over HTTP, the error shape, the off-happy-path behavior already built, tests with mocks, CI, CD to EC2 (PRs 12-13), Bedrock + Langfuse (PR 6), the UI. RAGFlow (PR 16) is the lecturer's requirement: cut it only after asking him.
+
+## Risks
+
+**To the 05-12 target**
+
+| Risk | What we do |
+|---|---|
+| About 20.5h (build + your study) in 3 days is tight | Drop in the M1 order above. The core (cancel → offers → choice → `DONE`) comes first |
+| Few alternatives: weekly flights to some places give no candidate within 48h | Demo with a destination that has daily flights; the demo page shows the candidate count |
+| The data.gov.il download fails, or its format surprises us | Download once on day 1 (PR 2); fallback: a small hand-made fixture from the research notes |
+| Docker does not work in the WSL Ubuntu (today: Desktop stub, integration off) | Step 0 on day 1. If it cannot be fixed that day: Postgres installed natively, moto server run with `uv` |
+| The weekly-schedule assumption is wrong for some flights | Projected flights only create bookings and seat blocks; detection uses only the feed and the webhook, so a wrong projection gives a booking that is never disrupted, not a false cancellation |
+
+**From moving to AWS late**
+
+| Risk | What we do |
+|---|---|
+| data.gov.il blocks AWS addresses | Found on 09-12 (PR 11). Fallback: the demo uses the airline simulator (already the plan); say so in the spec |
+| Local works, AWS does not (permissions, network, `.env`) | AWS move first in M3; the 13-12 to 14-12 buffer |
+| Real SQS behaves differently from moto | Manual DLQ test in PR 14 |
+| RAGFlow 15-day rule | Started on 09-12 in PR 11 |
+
+## Approvals needed from you
+
+| When | What |
+|---|---|
+| Step 0 | You enable WSL integration; your go before PR 1 |
+| PR 1 | A branch from an updated `main` |
+| Each PR | The merge (you merge it) |
+| Bedrock check | The first Bedrock call from the laptop (a fraction of a cent) |
+| PR 11 | Starting RAGFlow; how to check data.gov.il from AWS (from the new t3.medium after PR 12, or a temporary test Lambda) |
+| PR 12, 15 | Each runbook block, before you run it |
+| PR 16 | The new RAGFlow dataset |
+
+## Status
+
+Plan approved 02-12-2026. All open questions closed (Question 6: A, seed on the Lambda's post).

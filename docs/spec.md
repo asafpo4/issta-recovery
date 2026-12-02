@@ -13,7 +13,7 @@ When an Issta flight is disrupted, an AI agent prepares a repaired trip (flight,
 - **In scope**: cancellation, delay and early departure (outbound and return), rebooking onto Issta's own seat blocks, hotel changes and late-arrival notices, legal rights in code explained with RAG.
 - **Out of scope**: car rental, selling packages, payments and refund transfers, SMS, traveler accounts, real airline and hotel APIs (simulated), other airlines and MCP (stretch goals).
 
-About 1,000 travelers, **seeded** daily (add-only) on **real** flights, so real cancellations hit them.
+About 1,000 travelers, **seeded** at each start (add-only) on **real** flights, so real cancellations hit them.
 
 **Assumptions** (these cases are not handled): (1) A flight is disrupted once. The first cancellation, early departure or 2h+ delay is final; later updates are ignored. (2) Only direct international Israir flights to or from Ben Gurion (domestic Eilat flights follow separate regulations). (3) Flight duration is fixed: arrival delay equals departure delay. (4) All times are Israel time. (5) No strikes, and no refusals for religious, medical or security reasons. (6) Disruptions are handled in arrival order. (7) "Extraordinary circumstances" never apply. (8) The feed's scheduled time of a flight never changes.
 
