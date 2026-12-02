@@ -18,8 +18,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 ERROR_CODES = {
     404: "not_found",
     405: "method_not_allowed",
+    409: "conflict",
     422: "validation_error",
     500: "internal_error",
+    502: "bad_gateway",
 }
 
 
