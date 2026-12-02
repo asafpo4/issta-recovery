@@ -1,0 +1,45 @@
+"""Fixtures for the tests that need a real Postgres."""
+
+import os
+import uuid
+
+import psycopg
+import pytest
+from dotenv import dotenv_values
+from psycopg import sql
+
+from app.config import SERVICE_DIR
+from app.db import init_schema
+
+TABLES = ["notification", "offer", "case_", "disruption", "segment", "booking", "flight"]
+
+
+@pytest.fixture(scope="session")
+def database_url():
+    # CI: the job sets DATABASE_URL. Laptop: it is read from the service .env file.
+    url = os.environ.get("DATABASE_URL") or dotenv_values(SERVICE_DIR / ".env").get("DATABASE_URL")
+    if not url:
+        pytest.fail("DATABASE_URL not found: set it in the environment or in services/trips-service/.env")
+    return url
+
+
+@pytest.fixture(scope="session")
+def test_schema(database_url):
+    # One temporary schema for the whole test run. It is dropped at the end,
+    # so the real "trips" schema is never touched.
+    name = f"test_{uuid.uuid4().hex[:8]}"
+    with psycopg.connect(database_url) as conn:
+        init_schema(conn, name)
+    yield name
+    with psycopg.connect(database_url) as conn:
+        conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(name)))
+
+
+@pytest.fixture
+def db(database_url, test_schema):
+    # A connection on the temporary schema, with empty tables at the start of each test.
+    with psycopg.connect(database_url) as conn:
+        conn.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(test_schema)))
+        conn.execute("TRUNCATE " + ", ".join(TABLES) + " RESTART IDENTITY CASCADE")
+        conn.commit()
+        yield conn
