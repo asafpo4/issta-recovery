@@ -36,12 +36,14 @@ CREATE TABLE IF NOT EXISTS segment (
 
 -- One disruption per flight (FR3): the first one is final, later updates are ignored.
 -- type is not checked here: M2 adds more types, and the code validates them.
+-- job_sent_at: NULL until the job for this disruption is sent to the queue (step 3.5).
 CREATE TABLE IF NOT EXISTS disruption (
-    id        bigserial PRIMARY KEY,
-    flight_id bigint      NOT NULL REFERENCES flight (id),
-    type      text        NOT NULL,
-    source    text        NOT NULL,
-    notice_at timestamptz NOT NULL,
+    id          bigserial PRIMARY KEY,
+    flight_id   bigint      NOT NULL REFERENCES flight (id),
+    type        text        NOT NULL,
+    source      text        NOT NULL,
+    notice_at   timestamptz NOT NULL,
+    job_sent_at timestamptz,
     UNIQUE (flight_id)
 );
 
