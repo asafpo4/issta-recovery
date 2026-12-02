@@ -44,7 +44,8 @@ The same code runs on the laptop and on the t3.medium; only the `.env` file diff
 | `DATABASE_URL` | local Postgres (compose) | Postgres in Docker on the machine |
 | `TRIPS_URL`, `AGENT_URL`, `SUPPLIERS_URL` | `http://127.0.0.1:<port>` | same |
 | `SQS_ENDPOINT_URL` | the local fake SQS | empty (real SQS) |
-| `JOBS_QUEUE_URL` | local queue URL | real queue URL |
+| `JOBS_QUEUE_NAME` | `asaf-issta-jobs` (the code looks up the URL from the name) | `asaf-issta-jobs` |
+| `AWS_REGION` | `us-east-1` | `us-east-1` |
 | `WEBHOOK_KEY` (webhook and Lambda), `DEMO_KEY` | any local value | from GitHub secrets |
 | `LLM_MODE` | `fake` or `bedrock` | `bedrock` |
 | `RAGFLOW_URL`, `RAGFLOW_API_KEY`, `RAGFLOW_DATASET_ID` | empty: fixed template | private address of RAGFlow |
@@ -56,6 +57,7 @@ The same code runs on the laptop and on the t3.medium; only the `.env` file diff
 **Recommendation**: a thin interface with **one** implementation, and the local endpoint chosen by `.env`.
 
 - `queue.py` in trips-service has `send_job(job)`; `queue.py` in agent-service has `receive_jobs()` and `delete_job(job)`. They use boto3 SQS calls.
+- The queue URL is looked up from `JOBS_QUEUE_NAME` on first use and cached in memory. Locally the code creates the queue if it is missing (`create_queue` is idempotent). A restart of trips-service rebuilds the cache, so a moto restart is handled after trips-service restarts too. On AWS the code only looks it up and never creates a queue.
 - **Locally**, boto3 talks to **moto server**, a fake SQS in a Docker container in `docker-compose.yml`, through `SQS_ENDPOINT_URL`. The tests use moto too (`mock_aws`), as the spec says.
 - **On AWS**, `SQS_ENDPOINT_URL` is empty, so boto3 talks to the real queue. No code change.
 - Considered: a queue table in Postgres. Rejected: it is a second code path that would be thrown away in M3.

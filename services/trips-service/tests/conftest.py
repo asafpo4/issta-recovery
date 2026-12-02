@@ -8,10 +8,28 @@ import pytest
 from dotenv import dotenv_values
 from psycopg import sql
 
-from app.config import SERVICE_DIR
+from app.config import SERVICE_DIR, get_settings
 from app.db import init_schema
 
 TABLES = ["notification", "offer", "case_", "disruption", "segment", "booking", "flight"]
+
+
+@pytest.fixture(autouse=True)
+def required_settings_env(monkeypatch):
+    # Every required setting is set from the environment for each test, so no test needs a .env file.
+    # DATABASE_URL is NOT set here: CI sets it in the job, and locally it comes from .env.
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.setenv("SUPPLIERS_URL", "http://127.0.0.1:8001")
+    # The queue settings: the moto address and the queue name. Tests never reach a real queue.
+    monkeypatch.setenv("SQS_ENDPOINT_URL", "http://127.0.0.1:5000")
+    monkeypatch.setenv("JOBS_QUEUE_NAME", "asaf-issta-jobs")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    # The webhook key is required too. A 16+ character test value, never a real key.
+    monkeypatch.setenv("WEBHOOK_KEY", "test-webhook-key-0123456789")
+    # get_settings() is cached. Clear it before and after each test, so no test sees the settings of another.
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture(scope="session")

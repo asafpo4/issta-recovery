@@ -70,6 +70,7 @@ def test_local_env_rejects_other_hosts(monkeypatch, host):
 
 def test_aws_env_accepts_other_hosts(monkeypatch):
     monkeypatch.setenv("APP_ENV", "aws")
+    monkeypatch.setenv("SQS_ENDPOINT_URL", "")  # AWS: the endpoint must be empty
     monkeypatch.setenv("DATABASE_URL", "postgresql://user:pw@db.internal:5432/db")
 
     assert get_settings().database_url.endswith("@db.internal:5432/db")
@@ -98,6 +99,101 @@ def test_local_env_rejects_other_suppliers_hosts(monkeypatch, host):
 
 def test_aws_env_accepts_another_suppliers_host(monkeypatch):
     monkeypatch.setenv("APP_ENV", "aws")
+    monkeypatch.setenv("SQS_ENDPOINT_URL", "")  # AWS: the endpoint must be empty
     monkeypatch.setenv("SUPPLIERS_URL", "http://suppliers.internal:8001")
 
     assert get_settings().suppliers_url == "http://suppliers.internal:8001"
+
+
+def test_local_env_without_sqs_endpoint_is_refused(monkeypatch):
+    # Under local, boto3 must talk only to moto. No endpoint means the real AWS would be used.
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.delenv("SQS_ENDPOINT_URL")
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert "SQS_ENDPOINT_URL" in str(exc.value)
+
+
+@pytest.mark.parametrize("endpoint", ["", "http://localhost:5000", "https://sqs.us-east-1.amazonaws.com"])
+def test_local_env_rejects_empty_or_other_sqs_endpoints(monkeypatch, endpoint):
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.setenv("SQS_ENDPOINT_URL", endpoint)
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert "SQS_ENDPOINT_URL" in str(exc.value)
+
+
+def test_local_env_accepts_moto_endpoint(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.setenv("SQS_ENDPOINT_URL", "http://127.0.0.1:5000")
+
+    assert get_settings().sqs_endpoint_url == "http://127.0.0.1:5000"
+
+
+def test_aws_env_with_sqs_endpoint_is_refused(monkeypatch):
+    # On AWS the endpoint must be empty, so the code never points at a fake queue.
+    monkeypatch.setenv("APP_ENV", "aws")
+    monkeypatch.setenv("SQS_ENDPOINT_URL", "http://127.0.0.1:5000")
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert "SQS_ENDPOINT_URL" in str(exc.value)
+
+
+def test_aws_env_with_empty_sqs_endpoint_is_none(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "aws")
+    monkeypatch.setenv("SQS_ENDPOINT_URL", "")
+
+    assert get_settings().sqs_endpoint_url is None
+
+
+@pytest.mark.parametrize("name", ["JOBS_QUEUE_NAME", "AWS_REGION"])
+def test_queue_name_and_region_are_required(monkeypatch, name):
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.delenv(name)
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert name in str(exc.value)
+
+
+def test_webhook_key_missing_exits_with_variable_name(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.delenv("WEBHOOK_KEY")
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert "WEBHOOK_KEY" in str(exc.value)
+
+
+def test_webhook_key_shorter_than_16_is_refused(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.setenv("WEBHOOK_KEY", "x" * 15)
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert "WEBHOOK_KEY" in str(exc.value)
+
+
+def test_webhook_key_of_16_is_accepted(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.setenv("WEBHOOK_KEY", "x" * 16)
+
+    assert get_settings().webhook_key.get_secret_value() == "x" * 16
+
+
+def test_webhook_key_is_hidden_in_the_settings_text(monkeypatch):
+    # A printed Settings object must never show the key.
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.setenv("WEBHOOK_KEY", "keep-this-secret-0123456789")
+
+    assert "keep-this-secret-0123456789" not in repr(get_settings())
+    assert "keep-this-secret-0123456789" not in str(get_settings())

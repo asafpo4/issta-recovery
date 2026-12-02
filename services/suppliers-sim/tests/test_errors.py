@@ -116,3 +116,24 @@ def test_unhandled_exception_returns_generic_error_shape():
     assert error["details"] == {}
     assert error["request_id"]
     assert "secret database detail" not in response.text
+
+
+def test_unauthorized_returns_error_shape():
+    # A route that answers 401, like a webhook with a missing or wrong key.
+    auth_app = FastAPI()
+    install_error_handlers(auth_app)
+
+    @auth_app.get("/auth")
+    def auth() -> None:
+        raise HTTPException(status_code=401, detail="Missing or wrong webhook key")
+
+    client = TestClient(auth_app)
+
+    response = client.get("/auth")
+
+    assert response.status_code == 401
+    error = response.json()["error"]
+    assert set(error) == ERROR_KEYS
+    assert error["code"] == "unauthorized"
+    assert error["message"] == "Missing or wrong webhook key"
+    assert error["request_id"]
