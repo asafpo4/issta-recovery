@@ -1,0 +1,25 @@
+[project]
+name = "trips-service"
+version = "0.1.0"
+description = "Issta Trip Rescue: the Issta slice (bookings, cases, offers, traveler pages)"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "pydantic-settings>=2.16.3",
+    "uvicorn",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "httpx2",
+]
+
+[tool.uv]
+# This is an application, not a library: do not build or install the project itself.
+package = false
+
+[tool.pytest.ini_options]
+# Lets the tests import the `app` package from the service folder.
+pythonpath = ["."]
+testpaths = ["tests"]

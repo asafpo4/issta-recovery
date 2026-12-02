@@ -1,0 +1,22 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.config import get_settings
+from app.errors import install_error_handlers
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Check the settings when the service starts, so a bad .env stops it at once.
+    get_settings()
+    yield
+
+
+app = FastAPI(title="suppliers-sim", lifespan=lifespan)
+install_error_handlers(app)
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
