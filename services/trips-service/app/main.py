@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.config import get_settings
+from app.db import connect, init_schema
 from app.errors import install_error_handlers
 
 
@@ -10,6 +11,9 @@ from app.errors import install_error_handlers
 async def lifespan(app: FastAPI):
     # Check the settings when the service starts, so a bad .env stops it at once.
     get_settings()
+    # Create the tables if they are missing (the seed command does the same).
+    with connect() as conn:
+        init_schema(conn)
     yield
 
 

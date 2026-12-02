@@ -1,0 +1,153 @@
+"""Seat holds: seats kept for one case on one flight until the traveler chooses.
+
+Seat safety is enforced by the database: seat_block has CHECK (sold + held <= total).
+Every change of `held` is an UPDATE done inside the database (held = held + n),
+so two requests for the last seats are serialized by the row lock and the second one
+fails on the CHECK. That failure becomes a 409.
+"""
+
+from datetime import timezone
+
+import psycopg
+from fastapi import APIRouter, HTTPException, Response
+from pydantic import AwareDatetime, BaseModel, Field
+
+from app.db import connect
+from app.seats import Direction
+
+router = APIRouter(prefix="/seat-holds", tags=["seat holds"])
+
+
+class HoldIn(BaseModel):
+    case_id: str = Field(min_length=1)
+    flight_number: str = Field(min_length=1)
+    direction: Direction
+    scheduled_time: AwareDatetime  # a naive datetime is rejected with 422
+    passengers: int = Field(ge=1)
+    expires_at: AwareDatetime  # stored only: the job that releases old holds comes in M2
+
+
+class HoldOut(BaseModel):
+    id: int
+    case_id: str
+    flight_number: str
+    direction: Direction
+    scheduled_time: AwareDatetime  # all times are UTC, shown with a "Z"
+    passengers: int
+    status: str
+    created_at: AwareDatetime
+    expires_at: AwareDatetime
+
+
+HOLD_SELECT = """
+    SELECT h.id, h.case_id, b.flight_number, b.direction, b.scheduled_time,
+           h.passengers, h.status, h.created_at, h.expires_at
+    FROM seat_hold h JOIN seat_block b ON b.id = h.seat_block_id
+    WHERE h.id = %s
+"""
+
+
+def read_hold(conn: psycopg.Connection, hold_id: int) -> HoldOut | None:
+    """Read one hold with its flight, or None if the id does not exist."""
+    row = conn.execute(HOLD_SELECT, (hold_id,)).fetchone()
+    if row is None:
+        return None
+    hold_id, case_id, number, direction, when, passengers, status, created, expires = row
+    return HoldOut(
+        id=hold_id,
+        case_id=case_id,
+        flight_number=number,
+        direction=direction,
+        scheduled_time=when.astimezone(timezone.utc),
+        passengers=passengers,
+        status=status,
+        created_at=created.astimezone(timezone.utc),
+        expires_at=expires.astimezone(timezone.utc),
+    )
+
+
+@router.post("", status_code=201)
+def create_hold(body: HoldIn, response: Response) -> HoldOut:
+    """Keep seats for a case. The same case and flight again returns the same hold (200)."""
+    try:
+        with connect() as conn:
+            with conn.transaction():  # the hold row and the new `held` are saved together, or neither
+                block = conn.execute(
+                    "SELECT id, cancelled_at FROM seat_block WHERE flight_number = %s AND direction = %s AND scheduled_time = %s",
+                    (body.flight_number, body.direction, body.scheduled_time),
+                ).fetchone()
+                if block is None:
+                    raise HTTPException(status_code=404, detail="No seat block for this flight")
+                block_id, cancelled_at = block
+                if cancelled_at is not None:
+                    raise HTTPException(status_code=409, detail="This flight is cancelled")
+
+                # The unique key (case, flight) decides who is new. A same-key request
+                # at the same moment waits here, then finds the row and inserts nothing.
+                new = conn.execute(
+                    """
+                    INSERT INTO seat_hold (seat_block_id, case_id, passengers, expires_at)
+                    VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (case_id, seat_block_id) DO NOTHING
+                    RETURNING id
+                    """,
+                    (block_id, body.case_id, body.passengers, body.expires_at),
+                ).fetchone()
+                if new is not None:
+                    hold_id = new[0]
+                    # Only the winner of the key adds seats. If there are not enough,
+                    # the CHECK fails and the whole transaction (also the new hold row) is undone.
+                    conn.execute("UPDATE seat_block SET held = held + %s WHERE id = %s", (body.passengers, block_id))
+                else:
+                    hold_id = conn.execute(
+                        "SELECT id FROM seat_hold WHERE case_id = %s AND seat_block_id = %s",
+                        (body.case_id, block_id),
+                    ).fetchone()[0]
+                    response.status_code = 200  # the hold already existed, nothing changed
+                hold = read_hold(conn, hold_id)
+    except psycopg.errors.CheckViolation:
+        raise HTTPException(status_code=409, detail="Not enough free seats on this flight")
+    return hold
+
+
+def finish_hold(hold_id: int, new_status: str, block_update: str) -> HoldOut:
+    """Move a HELD hold to new_status and update its block. Safe to repeat.
+
+    The UPDATE ... WHERE status = 'HELD' matches once. A second or concurrent call
+    matches nothing and only reads the hold: the same final status is a repeat (200),
+    the other final status is a conflict (409).
+    """
+    with connect() as conn:
+        with conn.transaction():
+            row = conn.execute(
+                "UPDATE seat_hold SET status = %s WHERE id = %s AND status = 'HELD' RETURNING seat_block_id, passengers",
+                (new_status, hold_id),
+            ).fetchone()
+            if row is not None:
+                conn.execute(block_update, {"block_id": row[0], "n": row[1]})
+            hold = read_hold(conn, hold_id)
+    if hold is None:
+        raise HTTPException(status_code=404, detail="No such hold")
+    if hold.status != new_status:
+        raise HTTPException(status_code=409, detail=f"The hold is already {hold.status}")
+    return hold
+
+
+@router.post("/{hold_id}/confirm")
+def confirm_hold(hold_id: int) -> HoldOut:
+    """The traveler chose this flight: the held seats become sold seats."""
+    return finish_hold(
+        hold_id,
+        "CONFIRMED",
+        "UPDATE seat_block SET held = held - %(n)s, sold = sold + %(n)s WHERE id = %(block_id)s",
+    )
+
+
+@router.post("/{hold_id}/release")
+def release_hold(hold_id: int) -> HoldOut:
+    """The hold is not needed: the held seats are free again."""
+    return finish_hold(
+        hold_id,
+        "RELEASED",
+        "UPDATE seat_block SET held = held - %(n)s WHERE id = %(block_id)s",
+    )

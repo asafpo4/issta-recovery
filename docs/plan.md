@@ -109,19 +109,18 @@ If it cannot be fixed on day 1: Postgres installed natively in Ubuntu, and moto 
 
 **Runs with 2 commands**: `docker compose up -d` (Postgres, moto server), then `./scripts/dev.sh`.
 
-**Seeding (M1, PR 2)**: a fixture of real Israir international flights, saved once from data.gov.il (a read-only download from the laptop).
+**Seeding (M1, PR 2)**: a fixture of real Israir international flights (`services/trips-service/fixtures/flights.json`), downloaded from data.gov.il by a small script that merges each run into the file (read-only, from the laptop). The fixture is the **weekly table** of flights: key = flight number, direction, weekday, time of day. Seeding is a **command run at each start** (`scripts/dev.sh` on the laptop; in M3 a boot or deploy step, decided in PR 13). It reads **only the fixture**, never the feed, so the Lambda does not seed.
 
 > **Assumption (plan only, not proven): weekly schedule.** Each flight repeats every week on the same weekday and time. The feed alone cannot prove it: in the live feed, 108 of 117 flights appear only once in its 4 days.
 
-Seeding rules (the same in PR 2 and PR 15):
+Seeding rules (the demo page, step 5.5, shows the days to departure of every flight, so the demo can cancel a flight 2 days away, or 10 and 15 days away, to show the 7-day and 14-day rules):
 
 | # | Rule |
 |---|---|
-| a | Trips of 4 to 11 nights. The outbound flight is inside the fixture (feed) window. The return is an arrival from the same destination, taken from the flights projected 7 days later (14 allowed). A traveler already abroad is allowed; the ~6-hour rule applies to the first flight that has not departed |
-| b | Projected flights are used **only** to create bookings and seat blocks. Detection does not change: the feed inside its window, the airline webhook beyond it. Missing never means cancelled |
-| c | Idempotent: each flight is marked as seeded and never seeded again. Cap: about 1,000 travelers |
+| a | Spread the travelers over the next 16 days (a parameter, so that flights 14 or more days ahead exist). For each booking pick an outbound date `d` (the first flight must depart more than about 6 hours from now), an outbound flight = a `D` row of the fixture whose weekday is the weekday of `d`, and a return flight = an `A` row from the same destination on date `d + n` nights (`n` from 4 to 11) whose weekday matches. If there is none, try another `n` or destination. A small share of travelers is already abroad (outbound in the last 3 days, return in the future) |
+| b | Flights inside the feed window are confirmed by the feed; flights beyond it are projected from the weekly table. Both only create bookings and seat blocks. Detection does not change: the feed inside its window, the airline webhook beyond it. Missing never means cancelled |
+| c | Idempotent per (flight, date): each pair is marked as seeded, so a repeated run adds nothing and a later run adds only the new dates. Cap: about 1,000 travelers (a parameter of the command) |
 | d | Some bookings use `SES_VERIFIED_TO` (your verified address); the rest get fake `@example.com` addresses |
-| e | Demo only, a handful: bookings whose **outbound** flight is itself projected, +7 days (about 6 to 9 days from now) and +14 days (about 13 to 16 days from now), so the demo can show the 7-day and 14-day notice rules. Cancelled through the airline webhook (beyond the feed window) |
 
 The seed also creates Issta seat blocks with some free seats in `suppliers-sim` on the same flights.
 
@@ -130,7 +129,7 @@ The seed also creates Issta seat blocks with some free seats in `suppliers-sim` 
 | PR | Branch | Content | Main files | Tests | Hours (build / you) |
 |---|---|---|---|---|---|
 | 1 | `m1-skeleton-ci` | 3 FastAPI apps with `/health`, `config.py` + `.env.example`, the shared error shape, CI, compose file, spec line 16 change; commits this plan so the staff can see it | `services/*/app/{main,config,errors}.py`, `ci.yaml`, `docker-compose.yml`, `docs/spec.md`, `docs/plan.md` | `/health`; an unknown route returns the error shape | 1 / 1.5 |
-| 2 | `m1-seed-and-supplier` | Fixture + weekly schedule; trips data model + seed (rules a-e above); `suppliers-sim` seat blocks, holds (DB constraint), confirm, release, and "cancel flight" sending the `CNL` webhook | `trips-service/app/{models,seed}.py`, `fixtures/flights.json`, `suppliers-sim/app/{seats,airline}.py` | Seed twice gives the same rows; cap kept; return 4-11 nights later; 6h rule on the first undeparted flight; two holds on the last seat: one `201`, one `409`; webhook sent (HTTP mocked) | 2 / 3 |
+| 2 | `m1-seed-and-supplier` | Fixture + weekly table; trips data model + seed command (rules a-d above); `suppliers-sim` seat blocks, holds (DB constraint), confirm, release, and "cancel flight" sending the `CNL` webhook | `trips-service/app/{models,seed}.py`, `fixtures/flights.json`, `scripts/download_flights.py`, `suppliers-sim/app/{seats,airline}.py` | Seed twice gives the same rows; a later run adds only new dates; cap kept; return 4-11 nights later; 6h rule on the first undeparted flight; seat blocks big enough; two holds on the last seat: one `201`, one `409`; webhook sent (HTTP mocked) | 2 / 3 |
 | 3 | `m1-disruption-cases` | Webhook endpoint (secret key); one disruption per flight, one case per booking; one job per flight to the queue | `trips-service/app/{webhooks,cases,queue}.py` | Wrong key `401`; duplicate `CNL` changes nothing; one job per flight (moto) | 1 / 1.5 |
 | 4 | `m1-agent-rules` | Queue consumer; cancellation rules (refund from the package table, compensation by notice time 14/7 days, distance tiers, amounts by year); candidates; ranking; deterministic allocation; holds; offers posted to trips | `agent-service/app/{queue,consumer,candidates,allocate,hold}.py`, `app/rules/`, `amounts.csv`, `distances.csv` | Table-driven rules; ranking; allocation (no split; all get a 1st option before any 2nd); hold conflict takes the next candidate (HTTP mocked) | 2 / 3.5 |
 | 5 | `m1-offer-choice-demo` | Offer page and choice (button, long random link); trips calls agent `execute`; saga happy path; demo page (own key) with cases and notifications | `trips-service/app/{pages,choice}.py`, `templates/`, `agent-service/app/saga.py`, `scripts/dev.sh` | Wrong link `404`; choosing twice changes nothing; saga confirms one hold and releases the others (HTTP mocked) | 2 / 3 |
@@ -187,7 +186,7 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 | 12 | `infra/README.md` runbook + resources (table below); each block has a verify command and the expected result | Manual, per block | 0.5 / 3 |
 | 13 | CD: `deploy.yaml` + `deploy/deploy.sh` + 3 systemd units; the full clean-instance pipeline (see "What moved") | Health check ends the job; first run on the clean t3.medium, then re-run | 2 / 3 |
 | 14 | Real SQS + DLQ (only `.env` changes); SES email (`EMAIL_MODE=ses`, only your verified address) | moto and SES mocks unchanged; one manual DLQ test on real SQS | 1 / 1.5 |
-| 15 | Lambda deploy (zip + `update-function-code` via the t3.medium) + EventBridge schedule; seeding moves to the Lambda's post (Question 6: A), same rules a-e as PR 2, fixture no longer needed | Seed tests from PR 2 run on a posted feed; watcher tests from PR 8 unchanged | 1 / 2 |
+| 15 | Lambda deploy (zip + `update-function-code` via the t3.medium) + EventBridge schedule. The Lambda does not seed; the fixture stays as the weekly table | Watcher tests from PR 8 unchanged | 1 / 2 |
 | 16 | RAGFlow: new dataset with the law text, `.env` points at its private address | Fake RAGFlow tests unchanged; one manual explain | 0.5 / 1.5 |
 | 17 | Hotel: extra nights abroad, penalty from the policy; cost checks (2,000 NIS, before-trip formula); 18:00 rule | Table-driven cost checks; hotel calls mocked | 2 / 3 |
 | 18 | 20 eval scenarios scored in Langfuse; CD smoke test sends a `CNL` | Smoke test in `deploy.yaml` | 1 / 2 |
@@ -224,7 +223,7 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 | `.env`-only configuration | (new) | M1, PR 1 |
 | Spec line 16: "seeded daily (add-only)" → "seeded at each start (add-only)" | First PR | M1, PR 1 |
 | Risk checks (data.gov.il from AWS, Bedrock, SES, RAGFlow private) | First | Bedrock: the Bedrock check, after M1 (from the laptop); the rest: M3, PR 11 |
-| Seeding from the Lambda's post (Question 6: A) | (open) | M3, PR 15; M1 seeds from the fixture with the same rules |
+| Seeding: was "from the Lambda's post" (Question 6: A) | (open) | A command run at each start, reading only the fixture (Question 6 revised); M3: boot or deploy step, decided in PR 13 |
 | `docs/plan.md` committed | (new) | M1, PR 1 |
 | Runbook, IAM roles, Elastic IP, all AWS resources | Stage 1 | M3, PR 12 |
 | CD to EC2 and the Lambda | Stage 1 | M3, PRs 13 and 15 |
@@ -254,6 +253,7 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 | The data.gov.il download fails, or its format surprises us | Download once on day 1 (PR 2); fallback: a small hand-made fixture from the research notes |
 | Docker does not work in the WSL Ubuntu (today: Desktop stub, integration off) | Step 0 on day 1. If it cannot be fixed that day: Postgres installed natively, moto server run with `uv` |
 | The weekly-schedule assumption is wrong for some flights | Projected flights only create bookings and seat blocks; detection uses only the feed and the webhook, so a wrong projection gives a booking that is never disrupted, not a false cancellation |
+| The fixture covers only some weekdays (one download covers about 4) | Seeding uses only the covered weekdays until the download script is re-run on a Saturday or Sunday (adds Sat, Sun, Mon) |
 
 **From moving to AWS late**
 
@@ -278,4 +278,4 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 
 ## Status
 
-Plan approved 02-12-2026. All open questions closed (Question 6: A, seed on the Lambda's post).
+Plan approved 02-12-2026. All open questions closed. Question 6 revised (02-12-2026): seeding is a command run at each start, reading only the fixture; the Lambda does not seed.

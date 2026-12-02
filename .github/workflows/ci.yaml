@@ -13,6 +13,27 @@ jobs:
       fail-fast: false
       matrix:
         service: [trips-service, suppliers-sim, agent-service]
+    # Job-level env: every step of the job sees DATABASE_URL (read by tests/conftest.py).
+    # The password is a fixed throwaway for CI only; it is used nowhere else.
+    env:
+      DATABASE_URL: postgresql://issta:ci-only-throwaway-password@127.0.0.1:5432/issta
+    # Service container: GitHub starts Postgres on the runner before the steps run.
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_USER: issta
+          POSTGRES_DB: issta
+          # CI-only throwaway password. Used nowhere else; it must match DATABASE_URL above.
+          POSTGRES_PASSWORD: ci-only-throwaway-password
+        ports:
+          - 5432:5432
+        # Mark the container healthy only when pg_isready succeeds; the steps wait for that.
+        options: >-
+          --health-cmd "pg_isready -U issta -d issta"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: services/${{ matrix.service }}

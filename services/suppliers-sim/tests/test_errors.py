@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from app.errors import install_error_handlers
@@ -50,6 +50,48 @@ def test_wrong_method_returns_error_shape():
     error = response.json()["error"]
     assert set(error) == ERROR_KEYS
     assert error["code"] == "method_not_allowed"
+    assert error["request_id"]
+
+
+def test_conflict_returns_error_shape():
+    # A route that answers 409, like a hold on a seat that is no longer free.
+    conflict_app = FastAPI()
+    install_error_handlers(conflict_app)
+
+    @conflict_app.get("/conflict")
+    def conflict() -> None:
+        raise HTTPException(status_code=409, detail="Not enough free seats")
+
+    client = TestClient(conflict_app)
+
+    response = client.get("/conflict")
+
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert set(error) == ERROR_KEYS
+    assert error["code"] == "conflict"
+    assert error["message"] == "Not enough free seats"
+    assert error["request_id"]
+
+
+def test_bad_gateway_returns_error_shape():
+    # A route that answers 502, like a call to trips-service that failed.
+    gateway_app = FastAPI()
+    install_error_handlers(gateway_app)
+
+    @gateway_app.get("/gateway")
+    def gateway() -> None:
+        raise HTTPException(status_code=502, detail="trips-service could not be reached")
+
+    client = TestClient(gateway_app)
+
+    response = client.get("/gateway")
+
+    assert response.status_code == 502
+    error = response.json()["error"]
+    assert set(error) == ERROR_KEYS
+    assert error["code"] == "bad_gateway"
+    assert error["message"] == "trips-service could not be reached"
     assert error["request_id"]
 
 

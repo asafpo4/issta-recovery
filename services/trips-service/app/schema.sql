@@ -1,0 +1,78 @@
+-- Tables of trips-service. No schema prefix: init_schema() sets the search_path first.
+-- Every statement uses IF NOT EXISTS, so running this file again changes nothing.
+
+-- One dated flight. Identity = number + direction + scheduled time (never number + date).
+-- seeded_at: set by the seed command on outbound (D) flights only, in the same
+-- transaction that creates the bookings of that flight. NULL = not seeded.
+CREATE TABLE IF NOT EXISTS flight (
+    id             bigserial PRIMARY KEY,
+    flight_number  text        NOT NULL,
+    direction      text        NOT NULL CHECK (direction IN ('D', 'A')),  -- D = departs Ben Gurion
+    airport_code   text        NOT NULL,
+    scheduled_time timestamptz NOT NULL,
+    seeded_at      timestamptz,
+    UNIQUE (flight_number, direction, scheduled_time)
+);
+
+CREATE TABLE IF NOT EXISTS booking (
+    id              bigserial PRIMARY KEY,
+    traveler_name   text          NOT NULL,
+    traveler_email  text          NOT NULL,
+    passenger_count integer       NOT NULL CHECK (passenger_count BETWEEN 1 AND 9),
+    package_price   numeric(10,2) NOT NULL CHECK (package_price > 0),
+    status          text          NOT NULL DEFAULT 'ACTIVE'
+);
+
+-- Two segments per booking: the CHECK allows two legs, the UNIQUE allows each once.
+CREATE TABLE IF NOT EXISTS segment (
+    id         bigserial PRIMARY KEY,
+    booking_id bigint NOT NULL REFERENCES booking (id),
+    flight_id  bigint NOT NULL REFERENCES flight (id),
+    leg        text   NOT NULL CHECK (leg IN ('outbound', 'return')),
+    status     text   NOT NULL DEFAULT 'confirmed'
+               CHECK (status IN ('confirmed', 'time_changed', 'cancelled')),
+    UNIQUE (booking_id, leg)
+);
+
+-- One disruption per flight (FR3): the first one is final, later updates are ignored.
+-- type is not checked here: M2 adds more types, and the code validates them.
+CREATE TABLE IF NOT EXISTS disruption (
+    id        bigserial PRIMARY KEY,
+    flight_id bigint      NOT NULL REFERENCES flight (id),
+    type      text        NOT NULL,
+    source    text        NOT NULL,
+    notice_at timestamptz NOT NULL,
+    UNIQUE (flight_id)
+);
+
+-- One case per booking per disruption. token is the one-case link, with its expiry.
+CREATE TABLE IF NOT EXISTS case_ (
+    id               bigserial PRIMARY KEY,
+    booking_id       bigint NOT NULL REFERENCES booking (id),
+    disruption_id    bigint NOT NULL REFERENCES disruption (id),
+    status           text   NOT NULL DEFAULT 'OPEN'
+                     CHECK (status IN ('OPEN', 'OFFERED', 'CHOSEN', 'DONE', 'CONTACT')),
+    token            text   UNIQUE,
+    token_expires_at timestamptz,
+    UNIQUE (booking_id, disruption_id)
+);
+
+CREATE TABLE IF NOT EXISTS offer (
+    id                  bigserial PRIMARY KEY,
+    case_id             bigint NOT NULL REFERENCES case_ (id),
+    kind                text   NOT NULL CHECK (kind IN ('ALTERNATIVE', 'REFUND')),
+    flight_id           bigint REFERENCES flight (id),  -- NULL for a refund
+    hold_id             text,                           -- hold id in suppliers-sim
+    refund_amount       numeric(10,2),
+    compensation_amount numeric(10,2),
+    expires_at          timestamptz
+);
+
+-- Append-only: the code only inserts here.
+CREATE TABLE IF NOT EXISTS notification (
+    id      bigserial PRIMARY KEY,
+    case_id bigint      NOT NULL REFERENCES case_ (id),
+    channel text        NOT NULL,
+    body    text        NOT NULL,
+    sent_at timestamptz NOT NULL DEFAULT now()
+);
