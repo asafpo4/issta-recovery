@@ -6,7 +6,7 @@ from typing import Literal
 
 from urllib.parse import urlparse
 
-from pydantic import ValidationError, ValidationInfo, field_validator
+from pydantic import Field, SecretStr, ValidationError, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SERVICE_NAME = "trips-service"
@@ -20,6 +20,24 @@ class Settings(BaseSettings):
     database_url: str  # required: no default
     suppliers_url: str  # required: no default. Where suppliers-sim runs
     ses_verified_to: str | None = None  # optional: the verified address used by the seed
+    sqs_endpoint_url: str | None  # required name; empty on AWS, the moto address under local
+    jobs_queue_name: str  # required: no default
+    aws_region: str  # required: no default
+    webhook_key: SecretStr = Field(min_length=16)  # required: no default. Shared secret, never printed
+
+    @field_validator("sqs_endpoint_url")
+    @classmethod
+    def sqs_endpoint_must_match_app_env(cls, value: str | None, info: ValidationInfo) -> str | None:
+        # An empty value means "no endpoint": the real AWS queue (M3).
+        value = value or None
+        app_env = info.data.get("app_env")
+        # Under local the endpoint must be moto on 127.0.0.1, so a local run never reaches real AWS.
+        if app_env == "local" and (value is None or urlparse(value).hostname != "127.0.0.1"):
+            raise ValueError("with APP_ENV=local it must be http://127.0.0.1:<port> (the moto server)")
+        # On AWS the endpoint must be empty, so the code never points at a fake queue.
+        if app_env == "aws" and value is not None:
+            raise ValueError("with APP_ENV=aws it must be empty (real SQS)")
+        return value
 
     @field_validator("database_url", "suppliers_url")
     @classmethod

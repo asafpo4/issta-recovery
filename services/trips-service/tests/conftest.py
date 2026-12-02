@@ -14,6 +14,16 @@ from app.db import init_schema
 TABLES = ["notification", "offer", "case_", "disruption", "segment", "booking", "flight"]
 
 
+@pytest.fixture(autouse=True)
+def queue_settings_env(monkeypatch):
+    # The queue settings are required. Every test gets them from the environment, never from a real .env.
+    monkeypatch.setenv("SQS_ENDPOINT_URL", "http://127.0.0.1:5000")
+    monkeypatch.setenv("JOBS_QUEUE_NAME", "asaf-issta-jobs")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    # The webhook key is required too. A 16+ character test value, never a real key.
+    monkeypatch.setenv("WEBHOOK_KEY", "test-webhook-key-0123456789")
+
+
 @pytest.fixture(scope="session")
 def database_url():
     # CI: the job sets DATABASE_URL. Laptop: it is read from the service .env file.
