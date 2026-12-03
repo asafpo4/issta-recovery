@@ -150,18 +150,28 @@ def test_segments_of_the_flight_become_cancelled_for_active_bookings_only(db):
     assert statuses[(other_booking, other_flight_id)] == "confirmed"
 
 
-def test_re_seed_after_a_disruption_leaves_sold_unchanged(db):
-    # sold_per_flight is what the seed sends to suppliers-sim. Marking segments cancelled must not change it.
+def test_re_seed_after_a_disruption_no_longer_counts_the_cancelled_segments(db):
+    # RULE (step 5.4, reverses the old decision that a disruption leaves sold unchanged): sold_per_flight is
+    # what the seed sends to suppliers-sim, and a cancelled segment uses no seat. So after the disruption the
+    # cancelled flight has no sold passengers in the seed's numbers, and a flight with other bookings keeps them.
+    # The cancelled flight's own block stays cancelled at the supplier: the PUT never touches cancelled_at
+    # (suppliers-sim tests), so the lower sold number does not make the flight bookable again.
     flight_id = add_flight_with_booking(db, scheduled_time=FLIGHT_OUT)
     add_booking_on_flight(db, flight_id=flight_id)
+    other_flight = add_flight_with_booking(db, flight_number="6H777", scheduled_time=FLIGHT_BACK)
+    out_key = ("6H123", "D", FLIGHT_OUT)
+    other_key = ("6H777", "D", FLIGHT_BACK)
     sold_before = sold_per_flight(db)
     db.commit()  # sold_per_flight only reads; end its transaction before record_disruption runs
+    assert sold_before[out_key] == 4 and sold_before[other_key] == 2
 
     cancel(db)
 
     sold_after = sold_per_flight(db)
     db.commit()
-    assert sold_after == sold_before
+    assert out_key not in sold_after  # both bookings' segments are cancelled: 0 seats
+    assert sold_after[other_key] == 2  # a flight that was not disrupted is unchanged
+    assert other_flight  # (the second flight exists only to show it is unchanged)
 
 
 def test_second_disruption_on_the_same_booking_opens_a_contact_case(db):

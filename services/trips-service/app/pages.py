@@ -1,0 +1,308 @@
+"""The traveler's offer page: GET /offers/{token} (read-only) and the choice: POST /offers/{token}/choose.
+
+The token in the link is a bearer secret: whoever has it sees the page. So the page has no name and no
+email, it is never cached, it sends no Referer, and the access log never shows the token.
+"""
+
+import logging
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import parse_qs
+
+import httpx2
+import psycopg
+from fastapi import APIRouter, Depends, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import HTMLResponse, RedirectResponse
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
+
+from app.agent import get_agent_client
+from app.choice import finish_choice
+from app.config import get_settings
+from app.internal import get_now
+from app.messages import format_money, format_nis, format_time, route_text
+from app.webhooks import get_db
+
+router = APIRouter(tags=["pages"])
+
+TEMPLATES_DIR = Path(__file__).with_name("templates")
+# autoescape=True: every {{ value }} is HTML-escaped. StrictUndefined: a typo in a template is an error, not an empty string.
+ENV = Environment(loader=FileSystemLoader(TEMPLATES_DIR), autoescape=True, undefined=StrictUndefined)
+
+# secrets.token_urlsafe(32) gives exactly 43 characters from this alphabet. Anything else cannot be a token.
+TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
+
+# Headers on every page, also the 404 and 410. The CSP allows the page's own style and a form to this site (5.2).
+PAGE_HEADERS = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Robots-Tag": "noindex",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+}
+
+# ONE statement, so the page sees one snapshot: the case, its booking, and every offer with its flight.
+# A case with no offers gives one row with NULLs in the offer columns.
+PAGE_QUERY = """
+    SELECT c.status, c.token_expires_at, c.chosen_offer_id, b.status,
+           o.id, o.kind, f.flight_number, f.direction, f.airport_code, f.scheduled_time,
+           o.refund_amount, o.compensation_amount, o.expires_at
+    FROM case_ c
+    JOIN booking b ON b.id = c.booking_id
+    LEFT JOIN offer o ON o.case_id = c.id
+    LEFT JOIN flight f ON f.id = o.flight_id
+    WHERE c.token = %s
+    ORDER BY o.id
+"""
+
+
+@dataclass(frozen=True)
+class Page:
+    status: int
+    template: str
+    context: dict = field(default_factory=dict)
+
+
+NOT_FOUND = Page(404, "message.html", {"title": "Page not found", "text": "This link does not lead to an offer."})
+EXPIRED = Page(410, "message.html", {"title": "Offer expired", "text": "This offer has expired."})
+UNAVAILABLE = Page(
+    410, "message.html", {"title": "Offer unavailable", "text": "This offer is no longer available."}
+)
+ALREADY_CHOSE_OTHER = Page(
+    409, "message.html", {"title": "Choice already made", "text": "You already chose another option."}
+)
+HOLD_ENDED = Page(
+    410, "message.html", {"title": "Hold ended", "text": "This hold ended. Please choose another option."}
+)
+
+
+def _offer_view(row, now: datetime) -> dict:
+    """One offer row as plain text for the template. Times are Israel time, money has two decimals."""
+    _, _, _, _, offer_id, kind, number, direction, airport, scheduled, refund, compensation, expires = row
+    if kind == "REFUND":
+        return {
+            "id": offer_id,
+            "kind": kind,
+            "amount": format_nis(refund),
+            "compensation": format_money(compensation),
+            "valid_until": format_time(expires),
+        }
+    return {
+        "id": offer_id,
+        "kind": kind,
+        "flight_number": number,
+        "route": route_text(direction, airport),
+        "departs": format_time(scheduled),
+        "compensation": format_money(compensation),
+        "held_until": format_time(expires),
+        "held": expires > now,  # a hold can end before the token does
+    }
+
+
+def build_page(conn: psycopg.Connection, token: str, now: datetime) -> Page:
+    """Decide what the page says. Reads only: the connection is set read-only, so a write would fail.
+
+    The connection must have no open transaction. It stays read-only afterwards.
+    """
+    # 1. A string that cannot be a token needs no lookup.
+    if not TOKEN_SHAPE.fullmatch(token):
+        return NOT_FOUND
+    conn.read_only = True
+    rows = conn.execute(PAGE_QUERY, (token,)).fetchall()
+    conn.rollback()  # ends the read; nothing was written
+    if not rows:
+        return NOT_FOUND
+    case_status, token_expires_at, chosen_offer_id, booking_status = rows[0][:4]
+    offers = [_offer_view(row, now) for row in rows if row[4] is not None]
+
+    # 2. A finished choice is always shown, even after the token expired or the booking changed.
+    if case_status in ("CHOSEN", "DONE"):
+        chosen = next((o for o in offers if o["id"] == chosen_offer_id), None)
+        return Page(200, "chosen.html", {"done": case_status == "DONE", "chosen": chosen, "token": token})
+
+    # 3. Only OFFERED, and CONTACT with offers (a refund-only case), have an offers page.
+    if case_status not in ("OFFERED", "CONTACT") or not offers:
+        return NOT_FOUND
+    if booking_status != "ACTIVE":
+        return UNAVAILABLE
+    if token_expires_at <= now:
+        return EXPIRED
+    return Page(
+        200,
+        "offers.html",
+        {
+            "token": token,
+            "alternatives": [o for o in offers if o["kind"] == "ALTERNATIVE"],
+            "refund": next((o for o in offers if o["kind"] == "REFUND"), None),
+        },
+    )
+
+
+def render_page(page: Page) -> HTMLResponse:
+    html = ENV.get_template(page.template).render(**page.context)
+    return HTMLResponse(html, status_code=page.status, headers=PAGE_HEADERS)
+
+
+@router.get("/offers/{token}", response_class=HTMLResponse)
+def offer_page(token: str, conn: psycopg.Connection = Depends(get_db), now: datetime = Depends(get_now)):
+    return render_page(build_page(conn, token, now))
+
+
+# ---------- the choice ----------
+
+# FOR UPDATE OF c locks the case row until the transaction ends, so two requests for one case run one after the other.
+CHOOSE_QUERY = """
+    SELECT c.id, c.status, c.token_expires_at, c.chosen_offer_id, b.status
+    FROM case_ c
+    JOIN booking b ON b.id = c.booking_id
+    WHERE c.token = %s
+    FOR UPDATE OF c
+"""
+MAX_FORM_BYTES = 1000  # the form has one short field: a longer body is not ours
+OFFER_ID_SHAPE = re.compile(r"[0-9]{1,18}")  # ASCII digits only: no sign, no spaces, no other scripts
+
+
+def parse_offer_id(body: bytes) -> int | None:
+    """The offer_id of a form body, or None when it is missing, repeated, or not a positive whole number."""
+    if len(body) > MAX_FORM_BYTES:
+        return None
+    values = parse_qs(body.decode("utf-8", errors="replace"), keep_blank_values=True).get("offer_id", [])
+    if len(values) != 1 or not OFFER_ID_SHAPE.fullmatch(values[0]):
+        return None
+    return int(values[0]) or None  # 0 is not an id
+
+
+def _choose(conn: psycopg.Connection, token: str, offer_id: int, now: datetime) -> int | Page:
+    """The checks and the write. Returns the case id when the choice is stored (or already was), else the error page."""
+    # (a) the token exists. The case row is now locked.
+    row = conn.execute(CHOOSE_QUERY, (token,)).fetchone()
+    if row is None:
+        return NOT_FOUND
+    case_id, status, token_expires_at, chosen_offer_id, booking_status = row
+
+    # (b) already chosen: the same offer is an answer, not an error (a double click, a retry).
+    # This comes BEFORE the booking and expiry checks, so a repeat still works after they changed.
+    if status in ("CHOSEN", "DONE"):
+        return case_id if offer_id == chosen_offer_id else ALREADY_CHOSE_OTHER
+
+    # (c) the case must have a page: OFFERED, or CONTACT (it has a token: we found it by the token).
+    if status not in ("OFFERED", "CONTACT"):
+        return NOT_FOUND
+    # (d) the booking, (e) the token expiry.
+    if booking_status != "ACTIVE":
+        return UNAVAILABLE
+    if token_expires_at <= now:
+        return EXPIRED
+
+    # (f) the offer belongs to this case, (g) an alternative must still be held. The refund is always allowed here.
+    offer = conn.execute(
+        "SELECT kind, expires_at FROM offer WHERE id = %s AND case_id = %s", (offer_id, case_id)
+    ).fetchone()
+    if offer is None:
+        return NOT_FOUND
+    kind, offer_expires_at = offer
+    if kind == "ALTERNATIVE" and offer_expires_at <= now:
+        return HOLD_ENDED
+
+    conn.execute(
+        "UPDATE case_ SET status = 'CHOSEN', chosen_offer_id = %s, chosen_at = %s WHERE id = %s",
+        (offer_id, now, case_id),
+    )
+    return case_id
+
+
+def choose_offer(conn: psycopg.Connection, token: str, offer_id: int, now: datetime) -> int | Page:
+    """Store the choice in ONE transaction. A case id = stored (or it was already), a Page = refused, nothing written.
+
+    The caller passes a connection with no open transaction. No other service is called here:
+    choice.py runs the saga afterwards, outside this transaction.
+    """
+    try:
+        result = _choose(conn, token, offer_id, now)
+    except BaseException:
+        conn.rollback()
+        raise
+    if isinstance(result, int):
+        conn.commit()  # a new choice is stored; a repeat of the same choice writes nothing, the commit frees the lock
+    else:
+        conn.rollback()
+    return result
+
+
+def choose_and_finish(
+    conn: psycopg.Connection, agent: httpx2.Client, key: str, token: str, offer_id: int, now: datetime
+) -> Page | None:
+    """Store the choice, then run it. None = answer 303 to the page (which shows CHOSEN or DONE), a Page = refused."""
+    result = choose_offer(conn, token, offer_id, now)
+    if isinstance(result, Page):
+        return result
+    # Every outcome is the same answer: the page shows whether the case is DONE or still CHOSEN.
+    finish_choice(conn, agent, key, result)
+    return None
+
+
+async def read_form(request: Request) -> bytes | None:
+    """The body of the form, or None when it is too big. Never reads more than MAX_FORM_BYTES + 1 bytes."""
+    length = request.headers.get("content-length")
+    if length is not None and (not (length.isascii() and length.isdigit()) or int(length) > MAX_FORM_BYTES):
+        return None  # refused without reading the body
+    # No Content-Length (a chunked body) is allowed, but the read is capped all the same.
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_FORM_BYTES:
+            return None
+    return body
+
+
+@router.post("/offers/{token}/choose")
+async def choose_page(
+    token: str,
+    request: Request,
+    conn: psycopg.Connection = Depends(get_db),
+    now: datetime = Depends(get_now),
+    agent: httpx2.Client = Depends(get_agent_client),
+):
+    # No cookie and no CSRF token on purpose: the secret in the path IS the authorization. A page on another
+    # site cannot know the path, so it cannot send this request. The choice is a POST, never a GET,
+    # because mail scanners and link previews open every link they find.
+    # The form is read by hand (no python-multipart): a bad body must be our 404 page, not a JSON 422.
+    body = await read_form(request)
+    offer_id = None if body is None else parse_offer_id(body)
+    if offer_id is None or not TOKEN_SHAPE.fullmatch(token):
+        return render_page(NOT_FOUND)  # no lookup, no write
+    key = get_settings().internal_key.get_secret_value()
+    refused = await run_in_threadpool(choose_and_finish, conn, agent, key, token, offer_id, now)
+    if refused is not None:
+        return render_page(refused)
+    # 303: the browser follows with a GET, so a refresh of the page does not send the form again.
+    return RedirectResponse(f"/offers/{token}", status_code=303, headers=PAGE_HEADERS)
+
+
+# ---------- keep the token out of the logs ----------
+
+# The token is the part of the path after /offers/ (it stops at a slash, a query, a space or a quote).
+TOKEN_IN_PATH = re.compile(r'/offers/[^\s/?#"]+')
+
+
+def _hide(value):
+    return TOKEN_IN_PATH.sub("/offers/<hidden>", value) if isinstance(value, str) else value
+
+
+class HideOfferToken(logging.Filter):
+    """Replaces the token in a log record. uvicorn's access log prints the request path in its arguments."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(_hide(arg) for arg in record.args)
+        record.msg = _hide(record.msg)
+        return True  # never drops a record, only rewrites it
+
+
+def install_log_filter() -> None:
+    """Add the filter to uvicorn's access logger, once. (Running with --no-access-log also stops that log.)"""
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, HideOfferToken) for f in access.filters):
+        access.addFilter(HideOfferToken())

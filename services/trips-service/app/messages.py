@@ -17,33 +17,39 @@ ISRAEL = ZoneInfo("Asia/Jerusalem")
 CONTACT = "Please contact an Issta representative."
 
 
-def _time(value: datetime) -> str:
+def format_time(value: datetime) -> str:
     return value.astimezone(ISRAEL).strftime("%Y-%m-%d %H:%M")
 
 
-def _money(amount: Decimal) -> str:
-    # 3,060.00 NIS. A zero compensation is "none owed", not "0.00 NIS".
-    return "none owed" if amount == 0 else f"{amount:,.2f} NIS"
+def format_nis(amount: Decimal) -> str:
+    # 3,060.00 NIS. Used for a refund, which is always a number.
+    return f"{amount:,.2f} NIS"
 
 
-def _route(offer: AlternativeOffer) -> str:
+def format_money(amount: Decimal) -> str:
+    # A compensation: a zero is "none owed", not "0.00 NIS".
+    return "none owed" if amount == 0 else format_nis(amount)
+
+
+def route_text(direction: str, airport_code: str) -> str:
     # D = departs Ben Gurion, A = arrives at Ben Gurion.
-    if offer.direction == "D":
-        return f"Ben Gurion to {offer.airport_code}"
-    return f"{offer.airport_code} to Ben Gurion"
+    if direction == "D":
+        return f"Ben Gurion to {airport_code}"
+    return f"{airport_code} to Ben Gurion"
 
 
 def _alternative_line(offer: AlternativeOffer) -> str:
     return (
-        f"- Flight {offer.flight_number}, {_route(offer)}, {_time(offer.scheduled_time)} (Israel time). "
-        f"Compensation: {_money(offer.compensation_amount)}. Held until {_time(offer.expires_at)}."
+        f"- Flight {offer.flight_number}, {route_text(offer.direction, offer.airport_code)}, "
+        f"{format_time(offer.scheduled_time)} (Israel time). "
+        f"Compensation: {format_money(offer.compensation_amount)}. Held until {format_time(offer.expires_at)}."
     )
 
 
 def _refund_line(refund: RefundOffer) -> str:
     return (
-        f"Refund: {refund.refund_amount:,.2f} NIS. "
-        f"Compensation with the refund: {_money(refund.compensation_amount)}."
+        f"Refund: {format_nis(refund.refund_amount)}. "
+        f"Compensation with the refund: {format_money(refund.compensation_amount)}."
     )
 
 
@@ -63,3 +69,28 @@ def notification_text(alternatives: list[AlternativeOffer], refund: RefundOffer 
     else:
         lines.append(f"We could not prepare an offer for you. {CONTACT}")
     return "\n".join(lines)
+
+
+def confirmation_text_alternative(
+    flight_number: str, direction: str, airport_code: str, scheduled_time: datetime, compensation: Decimal
+) -> str:
+    """The notification when the traveler's alternative flight is confirmed."""
+    return "\n".join(
+        [
+            "Your choice is confirmed.",
+            f"Your new flight: Flight {flight_number}, {route_text(direction, airport_code)}, "
+            f"{format_time(scheduled_time)} (Israel time). Your seats are confirmed.",
+            f"Compensation: {format_money(compensation)}.",
+        ]
+    )
+
+
+def confirmation_text_refund(refund_amount: Decimal, compensation: Decimal) -> str:
+    """The notification when the traveler's refund is recorded."""
+    return "\n".join(
+        [
+            "Your choice is confirmed.",
+            f"Your booking is cancelled. Refund: {format_nis(refund_amount)}. "
+            f"Compensation with the refund: {format_money(compensation)}.",
+        ]
+    )
