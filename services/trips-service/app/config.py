@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     webhook_key: SecretStr = Field(min_length=16)  # required: no default. Shared secret, never printed
     internal_key: SecretStr = Field(min_length=16)  # required: no default. agent-service sends it, never printed
     public_base_url: str  # required: no default. The start of the offer links in the notifications
+    agent_url: str  # required: no default. Where agent-service runs (it runs the traveler's choice)
 
     @field_validator("sqs_endpoint_url")
     @classmethod
@@ -41,7 +42,7 @@ class Settings(BaseSettings):
             raise ValueError("with APP_ENV=aws it must be empty (real SQS)")
         return value
 
-    @field_validator("database_url", "suppliers_url", "public_base_url")
+    @field_validator("database_url", "suppliers_url", "public_base_url", "agent_url")
     @classmethod
     def local_hosts_must_be_on_this_machine(cls, value: str, info: ValidationInfo) -> str:
         # Under APP_ENV=local only 127.0.0.1 is allowed (not "localhost"), so a

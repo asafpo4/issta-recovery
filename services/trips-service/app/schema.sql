@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS case_ (
                      CHECK (status IN ('OPEN', 'OFFERED', 'CHOSEN', 'DONE', 'CONTACT')),
     token            text   UNIQUE,
     token_expires_at timestamptz,
+    chosen_offer_id  bigint,        -- the offer the traveler chose (step 5.2); the foreign key is added below
+    chosen_at        timestamptz,
     UNIQUE (booking_id, disruption_id)
 );
 
@@ -69,6 +71,17 @@ CREATE TABLE IF NOT EXISTS offer (
     compensation_amount numeric(10,2),
     expires_at          timestamptz
 );
+
+-- case_ is created before offer, so the foreign key is added after both exist.
+-- The DO block makes the file safe to run again (ADD CONSTRAINT has no IF NOT EXISTS).
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'case_chosen_offer_fk'
+                   AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE case_ ADD CONSTRAINT case_chosen_offer_fk
+            FOREIGN KEY (chosen_offer_id) REFERENCES offer (id);
+    END IF;
+END $$;
 
 -- Append-only: the code only inserts here.
 CREATE TABLE IF NOT EXISTS notification (

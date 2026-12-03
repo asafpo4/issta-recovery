@@ -22,6 +22,7 @@ from app.seed import (
 )
 from app.config import get_settings
 from app.weekly import ISRAEL, load_weekly_table
+from tests.helpers import add_booking_on_flight, add_flight_with_booking
 
 # 2026-12-08 is a Tuesday.
 NOW = datetime(2026, 12, 8, 8, 0, tzinfo=ISRAEL)
@@ -384,3 +385,32 @@ def test_main_exits_non_zero_with_a_clear_message(db, table, monkeypatch, tmp_pa
     assert exc.value.code not in (0, None)
     assert "Seed stopped" in str(exc.value.code)
     assert "bookings are saved" in str(exc.value.code)
+
+
+def test_sold_per_flight_ignores_cancelled_segments(db):
+    # A cancelled segment uses no seat (step 5.4): refunded and re-booked travelers do not count on the old flight.
+    flight_id = add_flight_with_booking(db, scheduled_time=datetime(2026, 12, 8, 13, 30, tzinfo=ISRAEL))
+    other_booking = add_booking_on_flight(db, flight_id=flight_id)
+    key = ("6H123", "D", datetime(2026, 12, 8, 13, 30, tzinfo=ISRAEL))
+    assert sold_per_flight(db)[key] == 4  # two bookings, 2 passengers each
+    db.rollback()
+
+    db.execute("UPDATE segment SET status = 'cancelled' WHERE booking_id = %s", (other_booking,))
+    db.commit()
+
+    assert sold_per_flight(db)[key] == 2
+    db.rollback()
+    db.execute("UPDATE segment SET status = 'cancelled'")
+    db.commit()
+    assert key not in sold_per_flight(db)
+    db.rollback()
+
+
+def test_segments_that_changed_or_are_confirmed_still_count(db):
+    flight_id = add_flight_with_booking(db, scheduled_time=datetime(2026, 12, 8, 13, 30, tzinfo=ISRAEL))
+    db.execute("UPDATE segment SET status = 'time_changed'")
+    db.commit()
+
+    assert sold_per_flight(db)[("6H123", "D", datetime(2026, 12, 8, 13, 30, tzinfo=ISRAEL))] == 2
+    db.rollback()
+    assert flight_id

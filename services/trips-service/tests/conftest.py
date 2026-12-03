@@ -8,8 +8,11 @@ import pytest
 from dotenv import dotenv_values
 from psycopg import sql
 
+from app.agent import get_agent_client
 from app.config import SERVICE_DIR, get_settings
 from app.db import init_schema
+from app.main import app
+from tests.helpers import agent_down_client
 
 TABLES = ["notification", "offer", "case_", "disruption", "segment", "booking", "flight"]
 
@@ -29,10 +32,21 @@ def required_settings_env(monkeypatch):
     # The internal key (agent-service to trips-service) and the base of the offer links.
     monkeypatch.setenv("INTERNAL_KEY", "test-internal-key-0123456789")
     monkeypatch.setenv("PUBLIC_BASE_URL", "http://127.0.0.1:8000")
+    # Where agent-service runs: port 9 is closed on this machine, so a test can never reach a real agent.
+    monkeypatch.setenv("AGENT_URL", "http://127.0.0.1:9")
     # get_settings() is cached. Clear it before and after each test, so no test sees the settings of another.
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def agent_is_down():
+    # The default agent of every test is one that refuses the connection. A test that needs a working
+    # agent puts its own FakeAgent in app.dependency_overrides[get_agent_client].
+    app.dependency_overrides[get_agent_client] = lambda: agent_down_client()
+    yield
+    app.dependency_overrides.pop(get_agent_client, None)
 
 
 @pytest.fixture(scope="session")

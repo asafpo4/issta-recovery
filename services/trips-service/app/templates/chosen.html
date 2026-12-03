@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Your choice{% endblock %}
+{% block body %}
+{% if done %}
+<h1>Your choice is confirmed</h1>
+{% else %}
+<h1>We recorded your choice</h1>
+<p>We have not finished it yet. We are still finishing it now.</p>
+{% endif %}
+{% if chosen and chosen.kind == "ALTERNATIVE" %}
+<div class="offer">
+  <p>Flight {{ chosen.flight_number }}, {{ chosen.route }}<br>
+     Departs {{ chosen.departs }} (Israel time)<br>
+     Compensation: {{ chosen.compensation }}</p>
+</div>
+{% if done %}<p>Your seats are confirmed.</p>{% endif %}
+{% elif chosen %}
+<div class="offer">
+  <p>Refund: {{ chosen.amount }}<br>
+     Compensation with the refund: {{ chosen.compensation }}</p>
+</div>
+{% if done %}<p>Your booking is cancelled.</p>{% endif %}
+{% endif %}
+{% if not done and chosen %}
+<p class="muted">Press the button to try again. It is safe to press it more than once.</p>
+<form method="post" action="/offers/{{ token }}/choose">
+  <input type="hidden" name="offer_id" value="{{ chosen.id }}">
+  <button type="submit">Finish now</button>
+</form>
+{% endif %}
+{% endblock %}

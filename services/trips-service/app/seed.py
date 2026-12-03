@@ -159,7 +159,12 @@ def plan_bookings(
 
 
 def sold_per_flight(conn: psycopg.Connection) -> dict[FlightKey, int]:
-    """Booked passengers on each flight (outbound and return segments both count)."""
+    """Booked passengers on each flight (outbound and return segments both count).
+
+    A cancelled segment uses no seat, so it does not count (step 5.4; before, every segment counted). Why: a
+    refund must free the return seats, and a traveler moved to another flight is counted there, not twice.
+    The block of a cancelled flight stays cancelled at the supplier: the PUT never touches cancelled_at.
+    """
     return {
         (number, direction, when): int(total)
         for number, direction, when, total in conn.execute(
@@ -168,6 +173,7 @@ def sold_per_flight(conn: psycopg.Connection) -> dict[FlightKey, int]:
             FROM segment s
             JOIN booking b ON b.id = s.booking_id
             JOIN flight f ON f.id = s.flight_id
+            WHERE s.status <> 'cancelled'
             GROUP BY f.id
             """
         )

@@ -151,3 +151,91 @@ def test_no_url_no_case_id_and_no_body_in_the_log_or_the_error(caplog, status):
     for secret in ("127.0.0.1", "8001", "/seat-holds", SECRET_BODY, CASE_ID):
         assert secret not in caplog.text
         assert secret not in error_text
+
+
+# ---- confirm_hold and release_hold (5.3) ----
+
+from app.suppliers import HoldConflict, confirm_hold, release_hold  # noqa: E402
+
+
+def finish_client(handler):
+    return client_with(handler)
+
+
+@pytest.mark.parametrize("function, path, status", [(confirm_hold, "/seat-holds/7/confirm", "CONFIRMED"), (release_hold, "/seat-holds/7/release", "RELEASED")])
+def test_finish_calls_the_right_path_with_the_request_id_and_returns_the_hold(function, path, status):
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx2.Response(200, json=hold_json(status=status))
+
+    result = function(finish_client(handler), 7, "42", "x42")
+
+    assert isinstance(result, Hold)
+    assert result.status == status
+    assert seen[0].method == "POST"
+    assert seen[0].url.path == path
+    assert seen[0].headers["X-Request-ID"] == "x42"
+    assert seen[0].content == b""
+
+
+@pytest.mark.parametrize("function", [confirm_hold, release_hold])
+def test_finish_409_raises_hold_conflict_and_never_reads_the_body(function):
+    client = finish_client(answer(409, content=SECRET_BODY))
+
+    with pytest.raises(HoldConflict) as info:
+        function(client, 7, "42", "x42")
+
+    assert isinstance(info.value, SupplierError)
+    assert SECRET_BODY not in str(info.value)
+    assert "409" in str(info.value)
+
+
+@pytest.mark.parametrize("function", [confirm_hold, release_hold])
+@pytest.mark.parametrize("status", [404, 422, 500, 503, 302])
+def test_finish_other_statuses_raise_a_plain_supplier_error(function, status):
+    with pytest.raises(SupplierError) as info:
+        function(finish_client(answer(status, content=SECRET_BODY)), 7, "42", "x42")
+
+    assert not isinstance(info.value, HoldConflict)
+    assert str(status) in str(info.value)
+    assert SECRET_BODY not in str(info.value)
+
+
+@pytest.mark.parametrize("function, wrong", [(confirm_hold, "RELEASED"), (confirm_hold, "HELD"), (release_hold, "CONFIRMED"), (release_hold, "HELD")])
+def test_finish_answer_with_the_wrong_status_raises(function, wrong):
+    with pytest.raises(SupplierError) as info:
+        function(finish_client(answer(200, json_body=hold_json(status=wrong))), 7, "42", "x42")
+
+    assert wrong not in str(info.value)
+
+
+@pytest.mark.parametrize("function, status", [(confirm_hold, "CONFIRMED"), (release_hold, "RELEASED")])
+def test_finish_answer_for_another_case_or_hold_raises(function, status):
+    other_case = answer(200, json_body=hold_json(status=status, case_id="99"))
+    other_hold = answer(200, json_body=hold_json(status=status, id=8))
+
+    for handler in (other_case, other_hold):
+        with pytest.raises(SupplierError) as info:
+            function(finish_client(handler), 7, "42", "x42")
+        assert "99" not in str(info.value)
+
+
+@pytest.mark.parametrize("function", [confirm_hold, release_hold])
+def test_finish_bad_body_and_connection_errors_raise_without_details(function):
+    with pytest.raises(SupplierError) as bad:
+        function(finish_client(answer(200, content=SECRET_BODY)), 7, "42", "x42")
+    with pytest.raises(SupplierError) as extra:
+        function(finish_client(answer(200, json_body={**hold_json(status="CONFIRMED"), "extra": SECRET_BODY})), 7, "42", "x42")
+
+    def refuse(request):
+        raise httpx2.ConnectError("boom " + str(request.url))
+
+    with pytest.raises(SupplierError) as down:
+        function(finish_client(refuse), 7, "42", "x42")
+
+    for info in (bad, extra, down):
+        assert SECRET_BODY not in str(info.value)
+        assert "127.0.0.1" not in str(info.value)
+    assert "ConnectError" in str(down.value)

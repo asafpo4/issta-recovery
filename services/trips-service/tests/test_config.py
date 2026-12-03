@@ -260,3 +260,32 @@ def test_public_base_url_can_be_a_public_address_on_aws(monkeypatch):
     monkeypatch.setenv("PUBLIC_BASE_URL", "http://203.0.113.10:8000")
 
     assert get_settings().public_base_url == "http://203.0.113.10:8000"
+
+
+def test_agent_url_missing_exits_with_variable_name(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.delenv("AGENT_URL")
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert "AGENT_URL" in str(exc.value)
+
+
+@pytest.mark.parametrize("url", ["http://localhost:8002", "http://203.0.113.10:8002"])
+def test_agent_url_must_be_127_0_0_1_under_local(monkeypatch, url):
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.setenv("AGENT_URL", url)
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert "AGENT_URL" in str(exc.value)
+
+
+def test_agent_url_can_be_another_address_on_aws(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "aws")
+    monkeypatch.setenv("SQS_ENDPOINT_URL", "")
+    monkeypatch.setenv("AGENT_URL", "http://203.0.113.10:8002")
+
+    assert get_settings().agent_url == "http://203.0.113.10:8002"

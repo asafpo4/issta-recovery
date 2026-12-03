@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block body %}
+<h1>{{ title }}</h1>
+<p>{{ text }}</p>
+{% if back is defined %}<p><a href="{{ back }}">Back to the demo</a></p>{% endif %}
+{% endblock %}
