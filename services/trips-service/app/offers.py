@@ -1,0 +1,193 @@
+"""The offers of one case: the body models and the one transaction that stores them.
+
+agent-service posts the offers of a case once it has planned and held the seats (step 4.8). This file
+only stores what it is given. It decides the case status, the token and the notification, never the money.
+"""
+
+import secrets
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Annotated, Literal
+
+import psycopg
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
+
+from app.messages import notification_text
+
+REFUND_ONLY_TOKEN_LIFETIME = timedelta(hours=24)  # a refund-only case has no hold, so no hold expiry to follow
+
+
+def _money_from_text(value):
+    # Money is text in JSON ("1840.00"). A JSON number would already have gone through a float.
+    # A Decimal is allowed so that Python code (the tests) can build a model directly.
+    if isinstance(value, str):
+        try:
+            value = Decimal(value)
+        except ArithmeticError:
+            raise ValueError("money is not a number") from None
+    if not isinstance(value, Decimal):
+        raise ValueError("money must be text")
+    # NaN and Infinity are refused here: the error text of a later check would carry them into the JSON answer.
+    if not value.is_finite():
+        raise ValueError("money must be a finite number")
+    return value
+
+
+# ge 0, at most 2 decimals, at most 10 digits: the same as the numeric(10,2) columns. NaN is refused.
+Money = Annotated[Decimal, BeforeValidator(_money_from_text), Field(ge=0, max_digits=10, decimal_places=2)]
+
+
+def _must_be_utc(value: datetime) -> datetime:
+    # One moment, one spelling: a time with another offset is refused, not converted.
+    if value.utcoffset() != timedelta(0):
+        raise ValueError("must be in UTC (ends with Z)")
+    return value
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class AlternativeOffer(_Strict):
+    kind: Literal["ALTERNATIVE"]
+    flight_number: str = Field(min_length=1)
+    direction: Literal["D", "A"]
+    airport_code: str = Field(min_length=1)
+    scheduled_time: AwareDatetime
+    hold_id: int = Field(strict=True, ge=1)  # the id of the hold in suppliers-sim
+    compensation_amount: Money
+    expires_at: AwareDatetime
+
+    _utc = field_validator("scheduled_time", "expires_at")(_must_be_utc)
+
+
+class RefundOffer(_Strict):
+    kind: Literal["REFUND"]
+    refund_amount: Money
+    compensation_amount: Money  # no expires_at: trips-service sets it to the token expiry
+
+
+Offer = Annotated[AlternativeOffer | RefundOffer, Field(discriminator="kind")]
+
+
+class OffersBody(_Strict):
+    offers: list[Offer]
+
+    @model_validator(mode="after")
+    def check_the_list(self):
+        alternatives = [o for o in self.offers if isinstance(o, AlternativeOffer)]
+        refunds = [o for o in self.offers if isinstance(o, RefundOffer)]
+        if len(alternatives) > 2:
+            raise ValueError("at most 2 alternatives")
+        if len(refunds) > 1:
+            raise ValueError("at most 1 refund")
+        flights = {(o.flight_number, o.direction, o.scheduled_time) for o in alternatives}
+        if len(flights) != len(alternatives):
+            raise ValueError("the alternatives must be on different flights")
+        return self
+
+
+class CaseNotFound(Exception):
+    pass
+
+
+class CaseConflict(Exception):
+    """The case cannot take offers now (its status is past OPEN, or it is a contact-only case)."""
+
+
+class OfferExpired(Exception):
+    """An alternative expires at or before now."""
+
+
+class StoreResult(BaseModel):
+    status: Literal["stored", "duplicate"]
+    case_status: str | None = None  # only when stored
+
+
+def _flight_id(conn: psycopg.Connection, offer: AlternativeOffer) -> int:
+    # The flight may have no bookings, so trips-service may not know it yet. Insert it if it is missing
+    # (seeded_at stays NULL), then read its id. The same two statements as the seed.
+    conn.execute(
+        """
+        INSERT INTO flight (flight_number, direction, airport_code, scheduled_time)
+        VALUES (%s, %s, %s, %s)
+        ON CONFLICT (flight_number, direction, scheduled_time) DO NOTHING
+        """,
+        (offer.flight_number, offer.direction, offer.airport_code, offer.scheduled_time),
+    )
+    return conn.execute(
+        "SELECT id FROM flight WHERE flight_number = %s AND direction = %s AND scheduled_time = %s",
+        (offer.flight_number, offer.direction, offer.scheduled_time),
+    ).fetchone()[0]
+
+
+def _store(conn: psycopg.Connection, case_id: int, offers: list, now: datetime, base_url: str) -> StoreResult:
+    # 1. The case row is locked until the end: a second call for the same case waits here, then sees the notification.
+    row = conn.execute("SELECT status FROM case_ WHERE id = %s FOR UPDATE", (case_id,)).fetchone()
+    if row is None:
+        raise CaseNotFound()
+    status = row[0]
+    if conn.execute("SELECT 1 FROM notification WHERE case_id = %s", (case_id,)).fetchone():
+        return StoreResult(status="duplicate")  # a queue redelivery: change nothing, even if the offers expired
+
+    # 2. Who may get offers.
+    if status not in ("OPEN", "CONTACT") or (status == "CONTACT" and offers):
+        raise CaseConflict()
+    alternatives = [o for o in offers if isinstance(o, AlternativeOffer)]
+    refund = next((o for o in offers if isinstance(o, RefundOffer)), None)
+    if any(o.expires_at <= now for o in alternatives):
+        raise OfferExpired()
+
+    # 3. The token: only for a case with offers. It lives as long as the longest hold.
+    token = token_expires_at = None
+    if alternatives:
+        token, token_expires_at = secrets.token_urlsafe(32), max(o.expires_at for o in alternatives)
+    elif refund:
+        token, token_expires_at = secrets.token_urlsafe(32), now + REFUND_ONLY_TOKEN_LIFETIME
+    new_status = "OFFERED" if alternatives else "CONTACT"
+
+    # 4. The writes.
+    for offer in alternatives:
+        conn.execute(
+            """
+            INSERT INTO offer (case_id, kind, flight_id, hold_id, compensation_amount, expires_at)
+            VALUES (%s, 'ALTERNATIVE', %s, %s, %s, %s)
+            """,
+            (case_id, _flight_id(conn, offer), str(offer.hold_id), offer.compensation_amount, offer.expires_at),
+        )
+    if refund:
+        conn.execute(
+            """
+            INSERT INTO offer (case_id, kind, refund_amount, compensation_amount, expires_at)
+            VALUES (%s, 'REFUND', %s, %s, %s)
+            """,
+            (case_id, refund.refund_amount, refund.compensation_amount, token_expires_at),
+        )
+    conn.execute(
+        "UPDATE case_ SET status = %s, token = %s, token_expires_at = %s WHERE id = %s",
+        (new_status, token, token_expires_at, case_id),
+    )
+    link = f"{base_url.rstrip('/')}/offers/{token}" if token else None
+    conn.execute(
+        "INSERT INTO notification (case_id, channel, body) VALUES (%s, 'email', %s)",
+        (case_id, notification_text(alternatives, refund, link)),
+    )
+    return StoreResult(status="stored", case_status=new_status)
+
+
+def store_offers(conn: psycopg.Connection, case_id: int, offers: list, now: datetime, base_url: str) -> StoreResult:
+    """Store the offers of one case in ONE transaction. Raises CaseNotFound, CaseConflict or OfferExpired.
+
+    "stored" is committed. "duplicate" and every error roll back, so the lock is released and nothing is written.
+    The caller must pass a connection with no open transaction.
+    """
+    try:
+        result = _store(conn, case_id, offers, now, base_url)
+    except BaseException:
+        conn.rollback()
+        raise
+    if result.status == "stored":
+        conn.commit()
+    else:
+        conn.rollback()
+    return result

@@ -197,3 +197,66 @@ def test_webhook_key_is_hidden_in_the_settings_text(monkeypatch):
 
     assert "keep-this-secret-0123456789" not in repr(get_settings())
     assert "keep-this-secret-0123456789" not in str(get_settings())
+
+
+def test_internal_key_missing_exits_with_variable_name(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.delenv("INTERNAL_KEY")
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert "INTERNAL_KEY" in str(exc.value)
+
+
+def test_internal_key_shorter_than_16_is_refused(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.setenv("INTERNAL_KEY", "x" * 15)
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert "INTERNAL_KEY" in str(exc.value)
+
+
+def test_internal_key_of_16_is_accepted(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.setenv("INTERNAL_KEY", "x" * 16)
+
+    assert get_settings().internal_key.get_secret_value() == "x" * 16
+
+
+def test_internal_key_is_hidden_in_the_settings_text(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.setenv("INTERNAL_KEY", "keep-this-secret-0123456789")
+
+    assert "keep-this-secret-0123456789" not in repr(get_settings())
+    assert "keep-this-secret-0123456789" not in str(get_settings())
+
+
+def test_public_base_url_missing_exits_with_variable_name(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.delenv("PUBLIC_BASE_URL")
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert "PUBLIC_BASE_URL" in str(exc.value)
+
+
+def test_public_base_url_must_be_127_0_0_1_under_local(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "http://localhost:8000")
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert "PUBLIC_BASE_URL" in str(exc.value)
+
+
+def test_public_base_url_can_be_a_public_address_on_aws(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "aws")
+    monkeypatch.setenv("SQS_ENDPOINT_URL", "")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "http://203.0.113.10:8000")
+
+    assert get_settings().public_base_url == "http://203.0.113.10:8000"

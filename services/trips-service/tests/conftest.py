@@ -26,6 +26,9 @@ def required_settings_env(monkeypatch):
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     # The webhook key is required too. A 16+ character test value, never a real key.
     monkeypatch.setenv("WEBHOOK_KEY", "test-webhook-key-0123456789")
+    # The internal key (agent-service to trips-service) and the base of the offer links.
+    monkeypatch.setenv("INTERNAL_KEY", "test-internal-key-0123456789")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "http://127.0.0.1:8000")
     # get_settings() is cached. Clear it before and after each test, so no test sees the settings of another.
     get_settings.cache_clear()
     yield
