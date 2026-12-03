@@ -46,7 +46,7 @@ The same code runs on the laptop and on the t3.medium; only the `.env` file diff
 | `SQS_ENDPOINT_URL` | the local fake SQS | empty (real SQS) |
 | `JOBS_QUEUE_NAME` | `asaf-issta-jobs` (the code looks up the URL from the name) | `asaf-issta-jobs` |
 | `AWS_REGION` | `us-east-1` | `us-east-1` |
-| `WEBHOOK_KEY` (webhook and Lambda), `DEMO_KEY` | any local value | from GitHub secrets |
+| `WEBHOOK_KEY` (webhook and Lambda), `DEMO_KEY` (added in M3, not before: the demo page is local only in PR 5) | any local value | from GitHub secrets |
 | `LLM_MODE` | `fake` or `bedrock` | `bedrock` |
 | `RAGFLOW_URL`, `RAGFLOW_API_KEY`, `RAGFLOW_DATASET_ID` | empty: fixed template | private address of RAGFlow |
 | `EMAIL_MODE`, `SES_SENDER`, `SES_VERIFIED_TO` | `store` (no send) | `ses` + your verified address |
@@ -81,7 +81,7 @@ So PR 14 includes one manual test on real SQS: send a job that always fails, and
 | `services/agent-service/` | FastAPI, legal rules, candidates, allocation, saga |
 | `lambdas/flight-watcher/` | Standard library + boto3 only; runs locally as a script in M2 |
 | `docker-compose.yml` | Local only: Postgres + moto server |
-| `scripts/dev.sh` | Local: install, create schemas, seed, start the 3 services |
+| `scripts/dev.sh` | Local: `start [--seed]` (Postgres, moto, sync, the 3 services on 127.0.0.1, health waits) and `stop [--db]`. The services create their schemas at startup; the seed is optional |
 | `deploy/` | systemd units and `deploy.sh` (M3) |
 | `infra/README.md` | Runbook: AWS resources only (M3) |
 | `.github/workflows/` | `ci.yaml` (every PR, from M1), `deploy.yaml` (merge to `main`, from M3) |
@@ -109,7 +109,7 @@ If it cannot be fixed on day 1: Postgres installed natively in Ubuntu, and moto 
 
 **Demo at the end**: on the laptop, open the demo page, pick a seeded flight, press "Cancel flight". `suppliers-sim` sends the `CNL` webhook. The page lists the cases, each with its stored notification text and offer link. Open a link and choose an alternative or the refund. The case shows `DONE`, and `suppliers-sim` shows the confirmed seat and released holds.
 
-**Runs with 2 commands**: `docker compose up -d` (Postgres, moto server), then `./scripts/dev.sh`.
+**Runs with 2 commands**: `scripts/dev.sh start` (add `--seed` the first time and when the flights run out), and `scripts/dev.sh stop`.
 
 **Seeding (M1, PR 2)**: a fixture of real Israir international flights (`services/trips-service/fixtures/flights.json`), downloaded from data.gov.il by a small script that merges each run into the file (read-only, from the laptop). The fixture is the **weekly table** of flights: key = flight number, direction, weekday, time of day. Seeding is a **command run at each start** (`scripts/dev.sh` on the laptop; in M3 a boot or deploy step, decided in PR 13). It reads **only the fixture**, never the feed, so the Lambda does not seed.
 
@@ -134,7 +134,7 @@ The seed also creates Issta seat blocks with some free seats in `suppliers-sim` 
 | 2 | `m1-seed-and-supplier` | Fixture + weekly table; trips data model + seed command (rules a-d above); `suppliers-sim` seat blocks, holds (DB constraint), confirm, release, and "cancel flight" sending the `CNL` webhook | `trips-service/app/{models,seed}.py`, `fixtures/flights.json`, `scripts/download_flights.py`, `suppliers-sim/app/{seats,airline}.py` | Seed twice gives the same rows; a later run adds only new dates; cap kept; return 4-11 nights later; 6h rule on the first undeparted flight; seat blocks big enough; two holds on the last seat: one `201`, one `409`; webhook sent (HTTP mocked) | 2 / 3 |
 | 3 | `m1-disruption-cases` | Webhook endpoint (secret key); one disruption per flight, one case per booking; one job per flight to the queue | `trips-service/app/{webhooks,cases,queue}.py` | Wrong key `401`; duplicate `CNL` changes nothing; one job per flight (moto) | 1 / 1.5 |
 | 4 | `m1-agent-rules` | Queue consumer; cancellation rules (refund from the package table, compensation by notice time 14/7 days, distance tiers, amounts by year); candidates; ranking; deterministic allocation; holds; offers posted to trips | `agent-service/app/{queue,consumer,candidates,allocate,hold}.py`, `app/rules/`, `amounts.csv`, `distances.csv` | Table-driven rules; ranking; allocation (no split; all get a 1st option before any 2nd); hold conflict takes the next candidate (HTTP mocked) | 2 / 3.5 |
-| 5 | `m1-offer-choice-demo` | Offer page and choice (button, long random link); trips calls agent `execute`; saga happy path; demo page (own key) with cases and notifications | `trips-service/app/{pages,choice}.py`, `templates/`, `agent-service/app/saga.py`, `scripts/dev.sh` | Wrong link `404`; choosing twice changes nothing; saga confirms one hold and releases the others (HTTP mocked) | 2 / 3 |
+| 5 | `m1-offer-choice-demo` | Offer page and choice (button, long random link); trips calls agent `execute`; saga happy path; demo page (`app/demo.py`, local only in PR 5; the key is added in M3, when the page opens on the Elastic IP) with cases and notifications | `trips-service/app/{pages,choice,agent}.py`, `templates/`, `agent-service/app/{saga,execute}.py` (`POST /internal/execute`: confirm first, then release; confirm 409 = `409`, supplier trouble or a failed release = `502`), `scripts/dev.sh` | Wrong link `404`, expired link `410`, the token never in the access log (5.1); choosing twice changes nothing; saga confirms one hold and releases the others (HTTP mocked) | 2 / 3 |
 
 **Total M1**: build 8h + you 12.5h = about 20.5h (plus 0.5h of yours for Step 0).
 
