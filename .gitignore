@@ -3,6 +3,9 @@
 .env.*
 !.env.example
 
+# Local demo runner (scripts/dev.sh): logs and process ids
+.run/
+
 # Python
 .venv/
 __pycache__/
