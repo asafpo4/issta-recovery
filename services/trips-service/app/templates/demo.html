@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Demo{% endblock %}
+{% block style %}
+  body { max-width: 72rem; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { border: 1px solid #ccc; padding: 0.35rem 0.6rem; text-align: left; vertical-align: top; }
+  pre { white-space: pre-wrap; margin: 0; font-family: inherit; }
+{% endblock %}
+{% block body %}
+<h1>Demo (local only)</h1>
+
+<h2>Flights with active bookings</h2>
+<table>
+  <tr><th>Flight</th><th>Route</th><th>Departs (Israel time)</th><th>Days to departure</th><th>Passengers</th><th></th></tr>
+  {% for f in flights %}
+  <tr class="flight">
+    <td>{{ f.flight_number }}</td>
+    <td>{{ f.route }}</td>
+    <td>{{ f.departs }}</td>
+    <td class="days">{{ f.days }}</td>
+    <td class="passengers">{{ f.passengers }}</td>
+    <td>
+      <form method="post" action="/demo/cancel">
+        <input type="hidden" name="flight_id" value="{{ f.id }}">
+        <button type="submit">Cancel</button>
+      </form>
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6">No flights.</td></tr>
+  {% endfor %}
+</table>
+<p class="muted">Notice bands, by days to departure: 14.0 or more, 7.0 to under 14.0, under 7.0.
+The shown days are rounded down to one decimal.<br>
+Flights that already left are not shown: a traveler abroad is handled in M2.</p>
+
+<h2>Cases</h2>
+<table>
+  <tr><th>Case</th><th>Status</th><th>Booking</th><th>Cancelled flight</th><th>Offers</th><th>Notification</th><th>Link</th></tr>
+  {% for c in cases %}
+  <tr class="case">
+    <td class="case-id">{{ c.id }}</td>
+    <td>{{ c.status }}</td>
+    <td>{{ c.booking_id }}</td>
+    <td>{{ c.flight_number }}</td>
+    <td>{% for o in c.offers %}{{ o }}<br>{% endfor %}</td>
+    <td>{% for n in c.notifications %}<pre>{{ n }}</pre>{% endfor %}</td>
+    <td>{% if c.link %}<a href="{{ c.link }}">Open offer page</a>{% endif %}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="7">No cases.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

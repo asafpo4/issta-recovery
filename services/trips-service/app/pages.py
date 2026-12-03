@@ -164,14 +164,19 @@ MAX_FORM_BYTES = 1000  # the form has one short field: a longer body is not ours
 OFFER_ID_SHAPE = re.compile(r"[0-9]{1,18}")  # ASCII digits only: no sign, no spaces, no other scripts
 
 
-def parse_offer_id(body: bytes) -> int | None:
-    """The offer_id of a form body, or None when it is missing, repeated, or not a positive whole number."""
+def parse_id_field(body: bytes, name: str) -> int | None:
+    """The whole number in field `name` of a form body, or None when it is missing, repeated, or not a positive id."""
     if len(body) > MAX_FORM_BYTES:
         return None
-    values = parse_qs(body.decode("utf-8", errors="replace"), keep_blank_values=True).get("offer_id", [])
+    values = parse_qs(body.decode("utf-8", errors="replace"), keep_blank_values=True).get(name, [])
     if len(values) != 1 or not OFFER_ID_SHAPE.fullmatch(values[0]):
         return None
     return int(values[0]) or None  # 0 is not an id
+
+
+def parse_offer_id(body: bytes) -> int | None:
+    """The offer_id of a form body, or None when it is missing, repeated, or not a positive whole number."""
+    return parse_id_field(body, "offer_id")
 
 
 def _choose(conn: psycopg.Connection, token: str, offer_id: int, now: datetime) -> int | Page:

@@ -1,0 +1,240 @@
+"""The demo page (step 5.5): GET /demo shows the flights and the cases, POST /demo/cancel cancels a flight.
+
+LOCAL ONLY. Under any APP_ENV other than "local" both routes answer 404 and do nothing. The page shows the
+offer tokens (they are secrets), so it must never be reachable from outside: under local the service
+listens on 127.0.0.1 only (scripts/dev.sh passes --host 127.0.0.1), and this file refuses everything else.
+(The 127.0.0.1 rule in config.py only checks the OUTGOING addresses, so it is not what protects this page.)
+
+The cancel acts like the airline: it asks suppliers-sim to cancel the flight, and suppliers-sim then sends
+the CNL webhook back to this service. Nothing is cancelled by writing to our own tables here.
+"""
+
+import logging
+import uuid
+from datetime import datetime
+from functools import lru_cache
+
+import httpx2
+import psycopg
+from fastapi import APIRouter, Depends, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from app.config import get_settings
+from app.internal import get_now
+from app.messages import format_money, format_nis, format_time, route_text
+from app.pages import PAGE_HEADERS, TOKEN_SHAPE, Page, parse_id_field, read_form, render_page
+from app.webhooks import get_db
+
+log = logging.getLogger(__name__)
+router = APIRouter(tags=["demo"])
+
+CONNECT_TIMEOUT_S = 2
+WRITE_TIMEOUT_S = 5
+# suppliers-sim itself waits up to 10 s for our webhook (which also sends the job to the queue), so the
+# read timeout must be longer than that.
+READ_TIMEOUT_S = 20
+MAX_ROWS = 200
+TRIPS_ANSWERS = {"accepted", "duplicate", "ignored"}  # what suppliers-sim reports in "trips_answer"
+
+NOT_HERE = Page(404, "message.html", {"title": "Page not found", "text": "There is nothing here."})
+FORBIDDEN = Page(403, "message.html", {"title": "Refused", "text": "This request came from another site."})
+FAILED = Page(
+    502,
+    "message.html",
+    {"title": "Cancellation failed", "text": "The cancellation was not sent. Check that the services are running.", "back": "/demo"},
+)
+
+# The flights the demo can cancel: future outbound legs that are still confirmed, on ACTIVE bookings.
+# The cancel button uses this same query, so a flight that is not in the table cannot be cancelled.
+# Flights that already left are left out on purpose: the seed creates them (travelers already abroad).
+FLIGHTS_QUERY = """
+    SELECT f.id, f.flight_number, f.direction, f.airport_code, f.scheduled_time, SUM(b.passenger_count)
+    FROM segment s
+    JOIN booking b ON b.id = s.booking_id
+    JOIN flight f ON f.id = s.flight_id
+    WHERE s.leg = 'outbound' AND s.status = 'confirmed' AND b.status = 'ACTIVE' AND f.scheduled_time > %s
+    GROUP BY f.id
+    ORDER BY f.scheduled_time, f.flight_number
+    LIMIT %s
+"""
+CASES_QUERY = """
+    SELECT c.id, c.status, c.booking_id, c.token, f.flight_number
+    FROM case_ c
+    JOIN disruption d ON d.id = c.disruption_id
+    JOIN flight f ON f.id = d.flight_id
+    ORDER BY c.id DESC
+    LIMIT %s
+"""
+OFFERS_QUERY = """
+    SELECT o.case_id, o.kind, f.flight_number, o.hold_id, o.refund_amount, o.compensation_amount
+    FROM offer o
+    LEFT JOIN flight f ON f.id = o.flight_id
+    WHERE o.case_id = ANY(%s)
+    ORDER BY o.id
+"""
+NOTIFICATIONS_QUERY = "SELECT case_id, body FROM notification WHERE case_id = ANY(%s) ORDER BY id"
+
+
+@lru_cache
+def get_demo_client() -> httpx2.Client:
+    # One client per process, for suppliers-sim. No network call happens here. Tests replace this dependency.
+    return httpx2.Client(
+        base_url=get_settings().suppliers_url,
+        timeout=httpx2.Timeout(
+            connect=CONNECT_TIMEOUT_S, read=READ_TIMEOUT_S, write=WRITE_TIMEOUT_S, pool=CONNECT_TIMEOUT_S
+        ),
+        follow_redirects=False,  # a 3xx is an error
+    )
+
+
+def _days_text(scheduled: datetime, now: datetime) -> str:
+    # Days to departure, rounded DOWN to one decimal, with whole-number arithmetic: 13.99 days shows as 13.9,
+    # never as 14.0 (14 days or more is a different notice band). One tenth of a day is 8,640 seconds.
+    tenths = int((scheduled - now).total_seconds() // 8640)
+    return f"{tenths // 10}.{tenths % 10}"
+
+
+def _offer_text(kind, flight_number, hold_id, refund, compensation) -> str:
+    if kind == "REFUND":
+        return f"REFUND {format_nis(refund)}, compensation {format_money(compensation)}"
+    return f"ALTERNATIVE {flight_number}, hold {hold_id}, compensation {format_money(compensation)}"
+
+
+def _link(token: str | None, base_url: str) -> str | None:
+    # Only a token of the right shape becomes a link. The start of the link is the setting, never the request.
+    if token is None or not TOKEN_SHAPE.fullmatch(token):
+        return None
+    return f"{base_url.rstrip('/')}/offers/{token}"
+
+
+def list_flights(conn: psycopg.Connection, now: datetime) -> list[dict]:
+    rows = conn.execute(FLIGHTS_QUERY, (now, MAX_ROWS)).fetchall()
+    return [
+        {
+            "id": flight_id,
+            "flight_number": number,
+            "direction": direction,
+            "airport_code": airport,
+            "scheduled_time": scheduled,
+            "route": route_text(direction, airport),
+            "departs": format_time(scheduled),
+            "days": _days_text(scheduled, now),
+            "passengers": passengers,
+        }
+        for flight_id, number, direction, airport, scheduled, passengers in rows
+    ]
+
+
+def load_demo(conn: psycopg.Connection, now: datetime) -> dict:
+    """Everything the page shows, read in ONE short read-only transaction (the connection must be idle)."""
+    conn.read_only = True
+    try:
+        flights = list_flights(conn, now)
+        case_rows = conn.execute(CASES_QUERY, (MAX_ROWS,)).fetchall()
+        ids = [row[0] for row in case_rows]
+        offers: dict[int, list[str]] = {}
+        for case_id, *rest in conn.execute(OFFERS_QUERY, (ids,)).fetchall():
+            offers.setdefault(case_id, []).append(_offer_text(*rest))
+        notifications: dict[int, list[str]] = {}
+        for case_id, body in conn.execute(NOTIFICATIONS_QUERY, (ids,)).fetchall():
+            notifications.setdefault(case_id, []).append(body)
+    finally:
+        conn.rollback()  # ends the read; nothing was written
+    base_url = get_settings().public_base_url
+    cases = [
+        {
+            "id": case_id,
+            "status": status,
+            "booking_id": booking_id,
+            "flight_number": flight_number,
+            "offers": offers.get(case_id, []),
+            "notifications": notifications.get(case_id, []),
+            "link": _link(token, base_url),
+        }
+        for case_id, status, booking_id, token, flight_number in case_rows
+    ]
+    return {"flights": flights, "cases": cases}
+
+
+def _is_local() -> bool:
+    return get_settings().app_env == "local"
+
+
+@router.get("/demo", response_class=HTMLResponse)
+def demo_page(conn: psycopg.Connection = Depends(get_db), now: datetime = Depends(get_now)):
+    if not _is_local():
+        return render_page(NOT_HERE)
+    return render_page(Page(200, "demo.html", load_demo(conn, now)))
+
+
+class CancelFailed(Exception):
+    """suppliers-sim did not report a cancellation. The message never has a URL, a body or a key."""
+
+
+def send_cancellation(client: httpx2.Client, flight: dict, request_id: str) -> str:
+    """Ask suppliers-sim to cancel the flight, like the airline does. Returns what trips-service answered to it."""
+    body = {
+        "flight_number": flight["flight_number"],
+        "direction": flight["direction"],
+        "scheduled_time": flight["scheduled_time"].isoformat().replace("+00:00", "Z"),
+    }
+    try:
+        response = client.post("/airline/cancellations", json=body, headers={"X-Request-ID": request_id})
+    except httpx2.HTTPError as exc:
+        # "from None": the chained error can carry the URL.
+        raise CancelFailed(f"suppliers-sim did not answer ({type(exc).__name__})") from None
+    if response.status_code != 200:
+        raise CancelFailed(f"suppliers-sim answered status {response.status_code}")
+    try:
+        answer = response.json()["trips_answer"]
+    except (ValueError, KeyError, TypeError):
+        answer = None
+    if answer not in TRIPS_ANSWERS:
+        raise CancelFailed("suppliers-sim gave an answer we do not understand")
+    return answer
+
+
+def cancel_flight(conn: psycopg.Connection, client: httpx2.Client, flight_id: int, now: datetime) -> Page | None:
+    """None = the cancellation went through (answer 303), a Page = refused or failed."""
+    conn.read_only = True
+    try:
+        flights = list_flights(conn, now)
+    finally:
+        conn.rollback()  # no transaction stays open during the HTTP call below
+    flight = next((f for f in flights if f["id"] == flight_id), None)
+    if flight is None:
+        return NOT_HERE
+    try:
+        result = send_cancellation(client, flight, str(uuid.uuid4()))
+    except CancelFailed as exc:
+        log.warning("demo cancel flight=%s result=failed: %s", flight_id, exc)
+        return FAILED
+    log.info("demo cancel flight=%s result=%s", flight_id, result)
+    return None
+
+
+@router.post("/demo/cancel")
+async def demo_cancel(
+    request: Request,
+    conn: psycopg.Connection = Depends(get_db),
+    now: datetime = Depends(get_now),
+    client: httpx2.Client = Depends(get_demo_client),
+):
+    if not _is_local():
+        return render_page(NOT_HERE)  # nothing is read, nothing is sent
+    # A page of another site could post a form to this address. Browsers say where the request came from.
+    # curl sends no such header, so a missing header is allowed.
+    site = request.headers.get("sec-fetch-site")
+    if site is not None and site != "same-origin":
+        return render_page(FORBIDDEN)
+    body = await read_form(request)
+    flight_id = None if body is None else parse_id_field(body, "flight_id")
+    if flight_id is None:
+        return render_page(NOT_HERE)
+    # The blocking calls run in the thread pool, not in the event loop: suppliers-sim calls our webhook
+    # while this request waits, and that webhook must be served meanwhile.
+    refused = await run_in_threadpool(cancel_flight, conn, client, flight_id, now)
+    if refused is not None:
+        return render_page(refused)
+    return RedirectResponse("/demo", status_code=303, headers=PAGE_HEADERS)
