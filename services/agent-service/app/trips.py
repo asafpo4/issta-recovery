@@ -1,0 +1,107 @@
+"""The client of trips-service: posts the offers of one case.
+
+One function posts, nothing else. A failure raises TripsError, and the message of that error has only a
+status code, an error class name or field paths: never the URL, the answer body or the key. There is no
+retry here and nothing is logged here: the job fails, its message stays on the queue, and the queue
+delivers it again (see consumer.py).
+"""
+
+import logging
+from datetime import datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Annotated, Literal
+
+import httpx2
+from pydantic import BaseModel, ConfigDict, PlainSerializer, ValidationError
+
+from app.config import Settings
+from app.jobs import UtcDateTime
+from app.suppliers import _paths
+
+# The HTTP library logs every request at INFO, WITH the full URL. No URL may reach a log (as in suppliers.py).
+for _noisy in ("httpx2", "httpcore"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
+
+CONNECT_TIMEOUT_S = 2
+READ_TIMEOUT_S = 5
+
+
+class TripsError(Exception):
+    """trips-service did not accept the offers."""
+
+
+def _money_text(value: Decimal) -> str:
+    # Money goes as text with 2 decimals ("1840.00"), never as a JSON number.
+    return str(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def _utc_text(value: datetime) -> str:
+    return value.isoformat().replace("+00:00", "Z")
+
+
+MoneyText = Annotated[Decimal, PlainSerializer(_money_text, return_type=str)]
+TimeText = Annotated[UtcDateTime, PlainSerializer(_utc_text, return_type=str)]  # a time that is not UTC is refused
+
+
+class AlternativePayload(BaseModel):
+    """One held alternative: the body trips-service's AlternativeOffer expects."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["ALTERNATIVE"] = "ALTERNATIVE"
+    flight_number: str
+    direction: Literal["D", "A"]
+    airport_code: str
+    scheduled_time: TimeText
+    hold_id: int
+    compensation_amount: MoneyText
+    expires_at: TimeText
+
+
+class RefundPayload(BaseModel):
+    """The refund offer: trips-service's RefundOffer. It has no expires_at (trips sets it)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["REFUND"] = "REFUND"
+    refund_amount: MoneyText
+    compensation_amount: MoneyText
+
+
+Offer = AlternativePayload | RefundPayload
+
+
+class TripsAnswer(BaseModel):
+    """The answer of trips-service: 201 {"status": "stored", "case_status": ...} or 200 {"status": "duplicate"}."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    status: Literal["stored", "duplicate"]
+    case_status: str | None = None
+
+
+def get_trips_client(settings: Settings) -> httpx2.Client:
+    # No network call happens here. Redirects are not followed: a 3xx is an error.
+    return httpx2.Client(
+        base_url=settings.trips_url,
+        timeout=httpx2.Timeout(connect=CONNECT_TIMEOUT_S, read=READ_TIMEOUT_S, write=READ_TIMEOUT_S, pool=CONNECT_TIMEOUT_S),
+        follow_redirects=False,
+    )
+
+
+def post_offers(client: httpx2.Client, key: str, case_id: int, offers: list[Offer], request_id: str) -> TripsAnswer:
+    """Post the offers of one case. 201 (stored) and 200 (duplicate) are answers; anything else raises TripsError.
+    An empty list is valid: trips-service then makes the case CONTACT with no token."""
+    body = {"offers": [offer.model_dump(mode="json") for offer in offers]}  # a bad time raises before any call
+    headers = {"X-Internal-Key": key, "X-Request-ID": request_id}
+    try:
+        response = client.post(f"/internal/cases/{case_id}/offers", json=body, headers=headers)
+    except httpx2.HTTPError as exc:
+        # "from None": the chained error can carry the URL and the key.
+        raise TripsError(f"trips-service did not answer ({type(exc).__name__})") from None
+    if response.status_code not in (200, 201):
+        raise TripsError(f"trips-service answered status {response.status_code}")
+    try:
+        return TripsAnswer.model_validate_json(response.content)
+    except ValidationError as exc:
+        raise TripsError("trips-service answer is not valid: " + _paths(exc)) from None

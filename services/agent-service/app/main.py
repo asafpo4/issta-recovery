@@ -1,16 +1,43 @@
+import logging
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 from app.config import get_settings
+from app.consumer import Consumer
 from app.errors import install_error_handlers
+from app.handler import make_handler
+from app.queue import get_sqs_client
+from app.rules.amounts import load_amounts
+from app.rules.distances import load_distances
+from app.suppliers import get_suppliers_client
+from app.trips import get_trips_client
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # The repo has no logging setup, so INFO lines would be lost under uvicorn. Set it once, here.
+    # (Does nothing if logging is already configured, as under pytest.)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     # Check the settings when the service starts, so a bad .env stops it at once.
-    get_settings()
+    settings = get_settings()
+    # The consumer thread starts even if the queue is down: it logs once and retries (see consumer.py).
+    # The handler gets its clients and tables here. load_distances and load_amounts read the committed CSV
+    # files: a bad file stops the service at start, like a bad .env.
+    handler = make_handler(
+        settings,
+        get_suppliers_client(settings),
+        get_trips_client(settings),
+        load_distances(),
+        load_amounts(),
+        lambda: datetime.now(timezone.utc),
+    )
+    consumer = Consumer(get_sqs_client(settings), settings, handler)
+    consumer.start()
+    app.state.consumer = consumer
     yield
+    consumer.stop()
 
 
 app = FastAPI(title="agent-service", lifespan=lifespan)
@@ -18,5 +45,7 @@ install_error_handlers(app)
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health(request: Request) -> dict[str, str]:
+    # "status" is always "ok". "consumer" is the in-memory state of the thread: no network call.
+    consumer = getattr(request.app.state, "consumer", None)
+    return {"status": "ok", "consumer": consumer.state if consumer else "not_started"}

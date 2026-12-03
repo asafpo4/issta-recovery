@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "Issta Trip Rescue: the agent, legal rules engine and saga executor"
 requires-python = ">=3.12"
 dependencies = [
+    "boto3>=1.44.17",
     "fastapi",
+    "httpx2>=2.17.0",
     "pydantic-settings>=2.16.3",
     "uvicorn",
 ]
@@ -12,7 +14,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest",
-    "httpx2",
+    "moto==5.2.6",
 ]
 
 [tool.uv]

@@ -13,6 +13,10 @@ router = APIRouter(prefix="/seat-blocks", tags=["seat blocks"])
 
 Direction = Literal["D", "A"]
 
+# The most blocks one search may return. Above it the answer is 422, never a silent cut:
+# a cut list would hide candidates and give wrong offers. (Decision of the user, 4.4.)
+MAX_SEARCH_RESULTS = 100
+
 
 class SeatBlockIn(BaseModel):
     flight_number: str = Field(min_length=1)
@@ -77,6 +81,52 @@ def put_seat_blocks(body: SeatBlocksIn) -> dict[str, int]:
     return {"received": len(body.blocks)}
 
 
+def row_to_block(row) -> SeatBlockOut:
+    """One seat_block row (flight_number, direction, airport_code, scheduled_time, total, sold, held, cancelled_at)."""
+    number, direction, airport, when, total, sold, held, cancelled_at = row
+    return SeatBlockOut(
+        flight_number=number,
+        direction=direction,
+        airport_code=airport,
+        scheduled_time=when.astimezone(timezone.utc),
+        total=total,
+        sold=sold,
+        held=held,
+        free=0 if cancelled_at is not None else total - sold - held,  # a cancelled flight offers no seats
+        cancelled=cancelled_at is not None,
+    )
+
+
+# Declared before the single-block GET only for reading order: the paths differ, so they never collide.
+@router.get("/search")
+def search_seat_blocks(
+    direction: Direction,
+    airport_code: str = Query(min_length=1),
+    from_time: AwareDatetime = Query(alias="from", description="UTC with a Z, inclusive"),
+    to_time: AwareDatetime = Query(alias="to", description="UTC with a Z, inclusive"),
+) -> list[SeatBlockOut]:
+    """The blocks of one airport and direction with from <= scheduled_time <= to, oldest first.
+
+    Cancelled blocks are included (cancelled true, free 0): the caller decides what to do with them.
+    """
+    if from_time > to_time:
+        raise HTTPException(status_code=422, detail="from must not be after to")
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT flight_number, direction, airport_code, scheduled_time, total, sold, held, cancelled_at
+            FROM seat_block
+            WHERE airport_code = %s AND direction = %s AND scheduled_time >= %s AND scheduled_time <= %s
+            ORDER BY scheduled_time, flight_number
+            LIMIT %s
+            """,
+            (airport_code, direction, from_time, to_time, MAX_SEARCH_RESULTS + 1),  # one extra row shows "too many"
+        ).fetchall()
+    if len(rows) > MAX_SEARCH_RESULTS:
+        raise HTTPException(status_code=422, detail="too many flights in the window, narrow it")
+    return [row_to_block(row) for row in rows]
+
+
 @router.get("")
 def get_seat_block(
     flight_number: str,
@@ -94,15 +144,4 @@ def get_seat_block(
         ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="No seat block for this flight")
-    number, direction, airport, when, total, sold, held, cancelled_at = row
-    return SeatBlockOut(
-        flight_number=number,
-        direction=direction,
-        airport_code=airport,
-        scheduled_time=when.astimezone(timezone.utc),
-        total=total,
-        sold=sold,
-        held=held,
-        free=0 if cancelled_at is not None else total - sold - held,  # a cancelled flight offers no seats
-        cancelled=cancelled_at is not None,
-    )
+    return row_to_block(row)

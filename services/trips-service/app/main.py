@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from app.config import get_settings
 from app.db import connect, init_schema
 from app.errors import install_error_handlers
+from app.internal import router as internal_router
 from app.webhooks import router as webhooks_router
 
 
@@ -21,6 +22,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="trips-service", lifespan=lifespan)
 install_error_handlers(app)
 app.include_router(webhooks_router)
+app.include_router(internal_router)
 
 
 @app.get("/health")
