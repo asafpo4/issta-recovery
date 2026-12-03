@@ -1,0 +1,79 @@
+"""The job format version 1, as trips-service sends it (trips-service/app/jobs.py builds it).
+
+The consumer parses every message into these models. Anything that does not fit is refused:
+unknown fields, an unknown version or type, a time that is not UTC, a price that is not text.
+"""
+
+from decimal import Decimal, InvalidOperation
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
+
+
+def _must_be_utc(value):
+    # AwareDatetime already refuses a time with no offset. Here only offset 0 (Z or +00:00) passes.
+    if value.utcoffset().total_seconds() != 0:
+        raise ValueError("the time must be UTC")
+    return value
+
+
+def _price_from_text(value):
+    # Money is text in the job ("500.00"). A JSON number would already have gone through a float.
+    if not isinstance(value, str):
+        raise ValueError("the price must be text")
+    try:
+        price = Decimal(value)
+    except InvalidOperation:
+        raise ValueError("the price is not a number") from None
+    if not price.is_finite() or price < 0:
+        raise ValueError("the price must be a finite number, not below 0")
+    return price
+
+
+UtcDateTime = Annotated[AwareDatetime, AfterValidator(_must_be_utc)]
+Price = Annotated[Decimal, BeforeValidator(_price_from_text)]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Flight(_Strict):
+    flight_number: str
+    direction: Literal["D", "A"]
+    airport_code: str
+    scheduled_time: UtcDateTime
+
+
+class CaseInfo(_Strict):
+    case_id: int
+    status: Literal["OPEN", "CONTACT"]
+    booking_id: int
+    passenger_count: Annotated[int, Field(ge=1)]
+    package_price: Price
+    leg: Literal["outbound", "return"]
+
+
+class Job(_Strict):
+    version: Literal[1]
+    type: Literal["CANCELLED"]  # delay and early departure types come in M2
+    disruption_id: int
+    flight: Flight
+    notice_at: UtcDateTime
+    cases: list[CaseInfo]
+
+
+class JobParseError(Exception):
+    """The message is not a valid job. The text has field paths and error types, never the input values."""
+
+
+def parse_job(body: str) -> Job:
+    try:
+        return Job.model_validate_json(body)
+    except ValidationError as exc:
+        # exc.errors() holds the input values, so only "loc" and "type" are used here.
+        problems = []
+        for err in exc.errors():
+            path = ".".join(str(part) for part in err["loc"]) or "(body)"
+            problems.append(f"{path}: {err['type']}")
+        raise JobParseError("invalid job: " + "; ".join(problems)) from None
