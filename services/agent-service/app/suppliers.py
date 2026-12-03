@@ -141,3 +141,39 @@ def hold_seats(client: httpx2.Client, case_id: str, block: SeatBlock, passengers
     if hold.status != "HELD":
         raise SupplierError("suppliers-sim answered a hold that is not HELD")
     return hold
+
+
+class HoldConflict(SupplierError):
+    """suppliers-sim answered 409 to a confirm or a release (the hold is already in the other final state)."""
+
+
+def _finish_hold(client: httpx2.Client, hold_id: int, case_id: str, action: str, wanted: str, request_id: str) -> Hold:
+    try:
+        response = client.post(f"/seat-holds/{hold_id}/{action}", headers={"X-Request-ID": request_id})
+    except httpx2.HTTPError as exc:
+        raise SupplierError(f"suppliers-sim did not answer ({type(exc).__name__})") from None
+    if response.status_code == 409:
+        raise HoldConflict("suppliers-sim answered status 409")  # the body is not read
+    if response.status_code != 200:
+        raise SupplierError(f"suppliers-sim answered status {response.status_code}")
+    try:
+        hold = Hold.model_validate_json(response.content)
+    except ValidationError as exc:
+        raise SupplierError("suppliers-sim answer is not valid: " + _paths(exc)) from None
+    # Only the word is checked: neither the status text nor the ids are put in the error.
+    if hold.status != wanted:
+        raise SupplierError(f"suppliers-sim answered a hold that is not {wanted}")
+    # The call has already changed the hold, so this check can only report a wrong id, not prevent it.
+    if hold.id != hold_id or hold.case_id != case_id:
+        raise SupplierError("suppliers-sim answered a hold that is not the one asked for")
+    return hold
+
+
+def confirm_hold(client: httpx2.Client, hold_id: int, case_id: str, request_id: str) -> Hold:
+    """The traveler chose this hold: its seats become sold. 200 again for a hold that is already CONFIRMED."""
+    return _finish_hold(client, hold_id, case_id, "confirm", "CONFIRMED", request_id)
+
+
+def release_hold(client: httpx2.Client, hold_id: int, case_id: str, request_id: str) -> Hold:
+    """The hold is not needed: its seats are free again. 200 again for a hold that is already RELEASED."""
+    return _finish_hold(client, hold_id, case_id, "release", "RELEASED", request_id)

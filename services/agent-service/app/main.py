@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from app.config import get_settings
 from app.consumer import Consumer
 from app.errors import install_error_handlers
+from app.execute import router as execute_router
 from app.handler import make_handler
 from app.queue import get_sqs_client
 from app.rules.amounts import load_amounts
@@ -25,9 +26,11 @@ async def lifespan(app: FastAPI):
     # The consumer thread starts even if the queue is down: it logs once and retries (see consumer.py).
     # The handler gets its clients and tables here. load_distances and load_amounts read the committed CSV
     # files: a bad file stops the service at start, like a bad .env.
+    suppliers_client = get_suppliers_client(settings)
+    app.state.suppliers_client = suppliers_client  # also used by POST /internal/execute
     handler = make_handler(
         settings,
-        get_suppliers_client(settings),
+        suppliers_client,
         get_trips_client(settings),
         load_distances(),
         load_amounts(),
@@ -42,6 +45,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="agent-service", lifespan=lifespan)
 install_error_handlers(app)
+app.include_router(execute_router)
 
 
 @app.get("/health")

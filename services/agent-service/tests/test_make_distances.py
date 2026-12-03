@@ -56,6 +56,7 @@ def test_same_point_is_zero_and_the_distance_is_symmetric():
 def test_the_script_does_not_use_the_network():
     import scripts.make_distances as script
 
-    source = open(script.__file__).read()
+    with open(script.__file__) as handle:
+        source = handle.read()
     for word in ("urllib", "requests", "httpx", "socket", "boto3"):
         assert word not in source

@@ -27,6 +27,10 @@ def poll(sqs, settings, handler):
     return poll_once(sqs, settings, handler, wait_seconds=0, visibility_timeout=0)
 
 
+# For the slowest test: the limit only matters when something is wrong, so it can be generous.
+LONG_LIMIT = 20.0
+
+
 def wait_until(condition, seconds=5.0):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -203,11 +207,14 @@ def test_consumer_survives_a_queue_error_logs_once_and_recovers(sqs, settings, c
 
 def test_consumer_recovers_after_the_queue_is_deleted_and_recreated(sqs, settings):
     seen = []
-    consumer = make_consumer(sqs, settings, lambda job: seen.append(job.disruption_id))
+    # Why not make_consumer: its wait_seconds=0 makes the thread poll in a tight loop with no pause. Every moto
+    # call is slow Python code, so that thread competes with this one and the delete-and-recreate step took
+    # from 0.4 to 2.3 s (and sometimes more than the 5 s limit under load). A 1 s long poll lets it sleep.
+    consumer = Consumer(sqs, settings, lambda job: seen.append(job.disruption_id), wait_seconds=1, visibility_timeout=60, retry_delay=0.01)
     consumer.start()
     try:
         send(sqs, settings, job_body(disruption_id=1))
-        assert wait_until(lambda: seen == [1])
+        assert wait_until(lambda: seen == [1], LONG_LIMIT)
 
         # Like a moto restart: the queue is gone. The test does NOT create it again:
         # only the consumer can, after it clears the cached queue URL.
@@ -220,10 +227,10 @@ def test_consumer_recovers_after_the_queue_is_deleted_and_recreated(sqs, setting
             except Exception:
                 return False
 
-        assert wait_until(queue_is_back)
+        assert wait_until(queue_is_back, LONG_LIMIT)
         send_url = sqs.get_queue_url(QueueName="asaf-issta-jobs")["QueueUrl"]
         sqs.send_message(QueueUrl=send_url, MessageBody=job_body(disruption_id=2))
-        assert wait_until(lambda: seen == [1, 2])
+        assert wait_until(lambda: seen == [1, 2], LONG_LIMIT)
     finally:
         consumer.stop()
 
