@@ -1,97 +1,7 @@
 {
  "source": "data.gov.il resource e83f763b-b7d7-479e-b172-ae981ddc6de5, CHOPER=6H, international only",
- "fetched_at": "2026-12-02T08:56:52+00:00",
+ "fetched_at": "2026-12-05T17:18:15+00:00",
  "rows": [
-  {
-   "flight_number": "565",
-   "direction": "D",
-   "airport_code": "ATH",
-   "country": "GREECE",
-   "scheduled_time": "2026-12-01T10:05:00",
-   "updated_time": "2026-12-01T10:52:00",
-   "status": "DEPARTED"
-  },
-  {
-   "flight_number": "911",
-   "direction": "D",
-   "airport_code": "ZNZ",
-   "country": "TANZANIA",
-   "scheduled_time": "2026-12-01T11:10:00",
-   "updated_time": "2026-12-01T11:31:00",
-   "status": "DEPARTED"
-  },
-  {
-   "flight_number": "729",
-   "direction": "D",
-   "airport_code": "BUD",
-   "country": "HUNGARY",
-   "scheduled_time": "2026-12-01T12:00:00",
-   "updated_time": "2026-12-01T12:32:00",
-   "status": "DEPARTED"
-  },
-  {
-   "flight_number": "886",
-   "direction": "A",
-   "airport_code": "BUS",
-   "country": "GEORGIA",
-   "scheduled_time": "2026-12-01T14:00:00",
-   "updated_time": "2026-12-01T14:27:00",
-   "status": "LANDED"
-  },
-  {
-   "flight_number": "726",
-   "direction": "A",
-   "airport_code": "BUD",
-   "country": "HUNGARY",
-   "scheduled_time": "2026-12-01T15:00:00",
-   "updated_time": "2026-12-01T15:17:00",
-   "status": "LANDED"
-  },
-  {
-   "flight_number": "566",
-   "direction": "A",
-   "airport_code": "ATH",
-   "country": "GREECE",
-   "scheduled_time": "2026-12-01T15:20:00",
-   "updated_time": "2026-12-01T15:47:00",
-   "status": "LANDED"
-  },
-  {
-   "flight_number": "561",
-   "direction": "D",
-   "airport_code": "ATH",
-   "country": "GREECE",
-   "scheduled_time": "2026-12-01T15:45:00",
-   "updated_time": "2026-12-01T16:44:00",
-   "status": "DEPARTED"
-  },
-  {
-   "flight_number": "583",
-   "direction": "D",
-   "airport_code": "LCA",
-   "country": "CYPRUS",
-   "scheduled_time": "2026-12-01T17:05:00",
-   "updated_time": "2026-12-01T17:18:00",
-   "status": "DEPARTED"
-  },
-  {
-   "flight_number": "762",
-   "direction": "A",
-   "airport_code": "PRG",
-   "country": "CZECH REPUBLIC",
-   "scheduled_time": "2026-12-01T17:25:00",
-   "updated_time": "2026-12-01T17:21:00",
-   "status": "LANDED"
-  },
-  {
-   "flight_number": "254",
-   "direction": "A",
-   "airport_code": "BER",
-   "country": "GERMANY",
-   "scheduled_time": "2026-12-01T18:25:00",
-   "updated_time": "2026-12-01T18:26:00",
-   "status": "LANDED"
-  },
   {
    "flight_number": "730",
    "direction": "A",
@@ -1124,8 +1034,8 @@
    "airport_code": "FCO",
    "country": "ITALY",
    "scheduled_time": "2026-12-04T18:45:00",
-   "updated_time": "2026-12-04T18:45:00",
-   "status": "NOT FINAL"
+   "updated_time": "2026-12-04T21:10:00",
+   "status": "LANDED"
   },
   {
    "flight_number": "566",
@@ -1133,8 +1043,8 @@
    "airport_code": "ATH",
    "country": "GREECE",
    "scheduled_time": "2026-12-04T20:40:00",
-   "updated_time": "2026-12-04T20:40:00",
-   "status": "NOT FINAL"
+   "updated_time": "2026-12-04T22:04:00",
+   "status": "LANDED"
   },
   {
    "flight_number": "581",
@@ -1142,8 +1052,1106 @@
    "airport_code": "LCA",
    "country": "CYPRUS",
    "scheduled_time": "2026-12-05T10:00:00",
-   "updated_time": "2026-12-05T10:00:00",
+   "updated_time": "2026-12-05T10:34:00",
+   "status": "DEPARTED"
+  },
+  {
+   "flight_number": "565",
+   "direction": "D",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-05T11:00:00",
+   "updated_time": "2026-12-05T11:44:00",
+   "status": "DEPARTED"
+  },
+  {
+   "flight_number": "885",
+   "direction": "D",
+   "airport_code": "BUS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-05T11:10:00",
+   "updated_time": "2026-12-05T11:26:00",
+   "status": "DEPARTED"
+  },
+  {
+   "flight_number": "717",
+   "direction": "D",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-05T11:15:00",
+   "updated_time": "2026-12-05T13:00:00",
+   "status": "DEPARTED"
+  },
+  {
+   "flight_number": "582",
+   "direction": "A",
+   "airport_code": "LCA",
+   "country": "CYPRUS",
+   "scheduled_time": "2026-12-05T14:40:00",
+   "updated_time": "2026-12-05T14:16:00",
+   "status": "LANDED"
+  },
+  {
+   "flight_number": "141",
+   "direction": "D",
+   "airport_code": "GNB",
+   "country": "FRANCE",
+   "scheduled_time": "2026-12-05T16:00:00",
+   "updated_time": "2026-12-05T16:37:00",
+   "status": "DEPARTED"
+  },
+  {
+   "flight_number": "886",
+   "direction": "A",
+   "airport_code": "BUS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-05T16:55:00",
+   "updated_time": "2026-12-05T16:26:00",
+   "status": "LANDED"
+  },
+  {
+   "flight_number": "566",
+   "direction": "A",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-05T17:45:00",
+   "updated_time": "2026-12-05T17:40:00",
+   "status": "LANDED"
+  },
+  {
+   "flight_number": "567",
+   "direction": "D",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-05T19:15:00",
+   "updated_time": "2026-12-05T19:15:00",
    "status": "ON TIME"
+  },
+  {
+   "flight_number": "718",
+   "direction": "A",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-05T20:25:00",
+   "updated_time": "2026-12-05T20:05:00",
+   "status": "FINAL"
+  },
+  {
+   "flight_number": "587",
+   "direction": "D",
+   "airport_code": "LCA",
+   "country": "CYPRUS",
+   "scheduled_time": "2026-12-05T20:30:00",
+   "updated_time": "2026-12-05T20:30:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "890",
+   "direction": "A",
+   "airport_code": "BUS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-05T20:30:00",
+   "updated_time": "2026-12-05T20:15:00",
+   "status": "FINAL"
+  },
+  {
+   "flight_number": "762",
+   "direction": "A",
+   "airport_code": "PRG",
+   "country": "CZECH REPUBLIC",
+   "scheduled_time": "2026-12-05T21:00:00",
+   "updated_time": "2026-12-05T21:25:00",
+   "status": "FINAL"
+  },
+  {
+   "flight_number": "899",
+   "direction": "D",
+   "airport_code": "TBS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-05T22:00:00",
+   "updated_time": "2026-12-05T22:00:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "588",
+   "direction": "A",
+   "airport_code": "LCA",
+   "country": "CYPRUS",
+   "scheduled_time": "2026-12-05T23:40:00",
+   "updated_time": "2026-12-05T23:40:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "256",
+   "direction": "A",
+   "airport_code": "BER",
+   "country": "GERMANY",
+   "scheduled_time": "2026-12-06T00:00:00",
+   "updated_time": "2026-12-06T00:00:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "568",
+   "direction": "A",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-06T00:30:00",
+   "updated_time": "2026-12-06T00:30:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "971",
+   "direction": "D",
+   "airport_code": "JFK",
+   "country": "UNITED STATES",
+   "scheduled_time": "2026-12-06T00:30:00",
+   "updated_time": "2026-12-06T00:30:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "746",
+   "direction": "A",
+   "airport_code": "SOF",
+   "country": "BULGARIA",
+   "scheduled_time": "2026-12-06T01:50:00",
+   "updated_time": "2026-12-06T01:50:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "142",
+   "direction": "A",
+   "airport_code": "GNB",
+   "country": "FRANCE",
+   "scheduled_time": "2026-12-06T02:00:00",
+   "updated_time": "2026-12-06T02:00:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "728",
+   "direction": "A",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-06T02:40:00",
+   "updated_time": "2026-12-06T02:40:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "344",
+   "direction": "A",
+   "airport_code": "FCO",
+   "country": "ITALY",
+   "scheduled_time": "2026-12-06T02:50:00",
+   "updated_time": "2026-12-06T02:50:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "896",
+   "direction": "A",
+   "airport_code": "TBS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-06T04:05:00",
+   "updated_time": "2026-12-06T04:05:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "761",
+   "direction": "D",
+   "airport_code": "PRG",
+   "country": "CZECH REPUBLIC",
+   "scheduled_time": "2026-12-06T06:20:00",
+   "updated_time": "2026-12-06T06:20:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "883",
+   "direction": "D",
+   "airport_code": "BUS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-06T07:00:00",
+   "updated_time": "2026-12-06T07:00:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "147",
+   "direction": "D",
+   "airport_code": "GNB",
+   "country": "FRANCE",
+   "scheduled_time": "2026-12-06T07:10:00",
+   "updated_time": "2026-12-06T07:10:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "321",
+   "direction": "D",
+   "airport_code": "MXP",
+   "country": "ITALY",
+   "scheduled_time": "2026-12-06T07:10:00",
+   "updated_time": "2026-12-06T07:10:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "729",
+   "direction": "D",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-06T07:20:00",
+   "updated_time": "2026-12-06T07:20:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "881",
+   "direction": "D",
+   "airport_code": "GYD",
+   "country": "AZERBAIJAN",
+   "scheduled_time": "2026-12-06T08:10:00",
+   "updated_time": "2026-12-06T08:10:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "885",
+   "direction": "D",
+   "airport_code": "BUS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-06T08:15:00",
+   "updated_time": "2026-12-06T08:15:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "585",
+   "direction": "D",
+   "airport_code": "LCA",
+   "country": "CYPRUS",
+   "scheduled_time": "2026-12-06T08:50:00",
+   "updated_time": "2026-12-06T08:50:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "713",
+   "direction": "D",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-06T09:00:00",
+   "updated_time": "2026-12-06T09:00:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "251",
+   "direction": "D",
+   "airport_code": "BER",
+   "country": "GERMANY",
+   "scheduled_time": "2026-12-06T09:15:00",
+   "updated_time": "2026-12-06T09:15:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "115",
+   "direction": "D",
+   "airport_code": "LTN",
+   "country": "UNITED KINGDOM",
+   "scheduled_time": "2026-12-06T09:25:00",
+   "updated_time": "2026-12-06T09:25:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "563",
+   "direction": "D",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-06T10:10:00",
+   "updated_time": "2026-12-06T10:10:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "911",
+   "direction": "D",
+   "airport_code": "ZNZ",
+   "country": "TANZANIA",
+   "scheduled_time": "2026-12-06T11:10:00",
+   "updated_time": "2026-12-06T11:10:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "586",
+   "direction": "A",
+   "airport_code": "LCA",
+   "country": "CYPRUS",
+   "scheduled_time": "2026-12-06T12:00:00",
+   "updated_time": "2026-12-06T12:00:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "884",
+   "direction": "A",
+   "airport_code": "BUS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-06T12:45:00",
+   "updated_time": "2026-12-06T12:45:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "593",
+   "direction": "D",
+   "airport_code": "PFO",
+   "country": "CYPRUS",
+   "scheduled_time": "2026-12-06T13:45:00",
+   "updated_time": "2026-12-06T13:45:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "886",
+   "direction": "A",
+   "airport_code": "BUS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-06T14:00:00",
+   "updated_time": "2026-12-06T14:00:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "181",
+   "direction": "D",
+   "airport_code": "MAD",
+   "country": "SPAIN",
+   "scheduled_time": "2026-12-06T14:15:00",
+   "updated_time": "2026-12-06T14:15:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "730",
+   "direction": "A",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-06T15:00:00",
+   "updated_time": "2026-12-06T15:00:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "581",
+   "direction": "D",
+   "airport_code": "LCA",
+   "country": "CYPRUS",
+   "scheduled_time": "2026-12-06T15:10:00",
+   "updated_time": "2026-12-06T15:10:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "564",
+   "direction": "A",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-06T15:25:00",
+   "updated_time": "2026-12-06T15:25:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "882",
+   "direction": "A",
+   "airport_code": "GYD",
+   "country": "AZERBAIJAN",
+   "scheduled_time": "2026-12-06T15:40:00",
+   "updated_time": "2026-12-06T15:40:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "347",
+   "direction": "D",
+   "airport_code": "FCO",
+   "country": "ITALY",
+   "scheduled_time": "2026-12-06T16:10:00",
+   "updated_time": "2026-12-06T16:10:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "725",
+   "direction": "D",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-06T16:30:00",
+   "updated_time": "2026-12-06T16:30:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "714",
+   "direction": "A",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-06T16:40:00",
+   "updated_time": "2026-12-06T16:40:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "594",
+   "direction": "A",
+   "airport_code": "PFO",
+   "country": "CYPRUS",
+   "scheduled_time": "2026-12-06T17:00:00",
+   "updated_time": "2026-12-06T17:00:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "723",
+   "direction": "D",
+   "airport_code": "SOF",
+   "country": "BULGARIA",
+   "scheduled_time": "2026-12-06T17:20:00",
+   "updated_time": "2026-12-06T17:20:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "346",
+   "direction": "A",
+   "airport_code": "FCO",
+   "country": "ITALY",
+   "scheduled_time": "2026-12-06T17:30:00",
+   "updated_time": "2026-12-06T17:30:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "762",
+   "direction": "A",
+   "airport_code": "PRG",
+   "country": "CZECH REPUBLIC",
+   "scheduled_time": "2026-12-06T18:00:00",
+   "updated_time": "2026-12-06T18:00:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "974",
+   "direction": "A",
+   "airport_code": "JFK",
+   "country": "UNITED STATES",
+   "scheduled_time": "2026-12-06T18:10:00",
+   "updated_time": "2026-12-06T18:10:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "582",
+   "direction": "A",
+   "airport_code": "LCA",
+   "country": "CYPRUS",
+   "scheduled_time": "2026-12-06T18:20:00",
+   "updated_time": "2026-12-06T18:20:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "569",
+   "direction": "D",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-06T18:30:00",
+   "updated_time": "2026-12-06T18:30:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "252",
+   "direction": "A",
+   "airport_code": "BER",
+   "country": "GERMANY",
+   "scheduled_time": "2026-12-06T18:40:00",
+   "updated_time": "2026-12-06T18:40:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "891",
+   "direction": "D",
+   "airport_code": "TBS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-06T20:00:00",
+   "updated_time": "2026-12-06T20:00:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "116",
+   "direction": "A",
+   "airport_code": "LTN",
+   "country": "UNITED KINGDOM",
+   "scheduled_time": "2026-12-06T20:50:00",
+   "updated_time": "2026-12-06T20:50:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "724",
+   "direction": "A",
+   "airport_code": "SOF",
+   "country": "BULGARIA",
+   "scheduled_time": "2026-12-06T23:35:00",
+   "updated_time": "2026-12-06T23:35:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "570",
+   "direction": "A",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-06T23:45:00",
+   "updated_time": "2026-12-06T23:45:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "912",
+   "direction": "A",
+   "airport_code": "ZNZ",
+   "country": "TANZANIA",
+   "scheduled_time": "2026-12-07T00:05:00",
+   "updated_time": "2026-12-07T00:05:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "726",
+   "direction": "A",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-07T00:10:00",
+   "updated_time": "2026-12-07T00:10:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "348",
+   "direction": "A",
+   "airport_code": "FCO",
+   "country": "ITALY",
+   "scheduled_time": "2026-12-07T00:30:00",
+   "updated_time": "2026-12-07T00:30:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "971",
+   "direction": "D",
+   "airport_code": "JFK",
+   "country": "UNITED STATES",
+   "scheduled_time": "2026-12-07T00:30:00",
+   "updated_time": "2026-12-07T00:30:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "182",
+   "direction": "A",
+   "airport_code": "MAD",
+   "country": "SPAIN",
+   "scheduled_time": "2026-12-07T01:55:00",
+   "updated_time": "2026-12-07T01:55:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "898",
+   "direction": "A",
+   "airport_code": "TBS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-07T04:30:00",
+   "updated_time": "2026-12-07T04:30:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "341",
+   "direction": "D",
+   "airport_code": "FCO",
+   "country": "ITALY",
+   "scheduled_time": "2026-12-07T06:55:00",
+   "updated_time": "2026-12-07T06:55:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "761",
+   "direction": "D",
+   "airport_code": "PRG",
+   "country": "CZECH REPUBLIC",
+   "scheduled_time": "2026-12-07T06:55:00",
+   "updated_time": "2026-12-07T06:55:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "877",
+   "direction": "D",
+   "airport_code": "GYD",
+   "country": "AZERBAIJAN",
+   "scheduled_time": "2026-12-07T07:00:00",
+   "updated_time": "2026-12-07T07:00:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "725",
+   "direction": "D",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-07T07:20:00",
+   "updated_time": "2026-12-07T07:20:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "881",
+   "direction": "D",
+   "airport_code": "GYD",
+   "country": "AZERBAIJAN",
+   "scheduled_time": "2026-12-07T08:10:00",
+   "updated_time": "2026-12-07T08:10:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "885",
+   "direction": "D",
+   "airport_code": "BUS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-07T08:10:00",
+   "updated_time": "2026-12-07T08:10:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "972",
+   "direction": "A",
+   "airport_code": "JFK",
+   "country": "UNITED STATES",
+   "scheduled_time": "2026-12-07T08:10:00",
+   "updated_time": "2026-12-07T08:10:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "565",
+   "direction": "D",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-07T08:20:00",
+   "updated_time": "2026-12-07T08:20:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "585",
+   "direction": "D",
+   "airport_code": "LCA",
+   "country": "CYPRUS",
+   "scheduled_time": "2026-12-07T08:50:00",
+   "updated_time": "2026-12-07T08:50:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "253",
+   "direction": "D",
+   "airport_code": "BER",
+   "country": "GERMANY",
+   "scheduled_time": "2026-12-07T09:00:00",
+   "updated_time": "2026-12-07T09:00:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "115",
+   "direction": "D",
+   "airport_code": "LTN",
+   "country": "UNITED KINGDOM",
+   "scheduled_time": "2026-12-07T09:25:00",
+   "updated_time": "2026-12-07T09:25:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "883",
+   "direction": "D",
+   "airport_code": "BUS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-07T09:55:00",
+   "updated_time": "2026-12-07T09:55:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "586",
+   "direction": "A",
+   "airport_code": "LCA",
+   "country": "CYPRUS",
+   "scheduled_time": "2026-12-07T12:00:00",
+   "updated_time": "2026-12-07T12:00:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "729",
+   "direction": "D",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-07T13:00:00",
+   "updated_time": "2026-12-07T13:00:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "566",
+   "direction": "A",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-07T13:35:00",
+   "updated_time": "2026-12-07T13:35:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "886",
+   "direction": "A",
+   "airport_code": "BUS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-07T13:55:00",
+   "updated_time": "2026-12-07T13:55:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "342",
+   "direction": "A",
+   "airport_code": "FCO",
+   "country": "ITALY",
+   "scheduled_time": "2026-12-07T15:00:00",
+   "updated_time": "2026-12-07T15:00:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "726",
+   "direction": "A",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-07T15:00:00",
+   "updated_time": "2026-12-07T15:00:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "183",
+   "direction": "D",
+   "airport_code": "MAD",
+   "country": "SPAIN",
+   "scheduled_time": "2026-12-07T15:15:00",
+   "updated_time": "2026-12-07T15:15:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "561",
+   "direction": "D",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-07T15:40:00",
+   "updated_time": "2026-12-07T15:40:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "569",
+   "direction": "D",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-07T15:40:00",
+   "updated_time": "2026-12-07T15:40:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "882",
+   "direction": "A",
+   "airport_code": "GYD",
+   "country": "AZERBAIJAN",
+   "scheduled_time": "2026-12-07T15:40:00",
+   "updated_time": "2026-12-07T15:40:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "884",
+   "direction": "A",
+   "airport_code": "BUS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-07T15:40:00",
+   "updated_time": "2026-12-07T15:40:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "349",
+   "direction": "D",
+   "airport_code": "FCO",
+   "country": "ITALY",
+   "scheduled_time": "2026-12-07T16:10:00",
+   "updated_time": "2026-12-07T16:10:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "254",
+   "direction": "A",
+   "airport_code": "BER",
+   "country": "GERMANY",
+   "scheduled_time": "2026-12-07T18:25:00",
+   "updated_time": "2026-12-07T18:25:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "762",
+   "direction": "A",
+   "airport_code": "PRG",
+   "country": "CZECH REPUBLIC",
+   "scheduled_time": "2026-12-07T18:25:00",
+   "updated_time": "2026-12-07T18:25:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "895",
+   "direction": "D",
+   "airport_code": "TBS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-07T19:30:00",
+   "updated_time": "2026-12-07T19:30:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "730",
+   "direction": "A",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-07T20:40:00",
+   "updated_time": "2026-12-07T20:40:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "116",
+   "direction": "A",
+   "airport_code": "LTN",
+   "country": "UNITED KINGDOM",
+   "scheduled_time": "2026-12-07T20:50:00",
+   "updated_time": "2026-12-07T20:50:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "562",
+   "direction": "A",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-07T21:00:00",
+   "updated_time": "2026-12-07T21:00:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "350",
+   "direction": "A",
+   "airport_code": "FCO",
+   "country": "ITALY",
+   "scheduled_time": "2026-12-08T00:20:00",
+   "updated_time": "2026-12-08T00:20:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "362",
+   "direction": "A",
+   "airport_code": "BRI",
+   "country": "ITALY",
+   "scheduled_time": "2026-12-08T00:25:00",
+   "updated_time": "2026-12-08T00:25:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "184",
+   "direction": "A",
+   "airport_code": "MAD",
+   "country": "SPAIN",
+   "scheduled_time": "2026-12-08T02:40:00",
+   "updated_time": "2026-12-08T02:40:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "896",
+   "direction": "A",
+   "airport_code": "TBS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-08T04:30:00",
+   "updated_time": "2026-12-08T04:30:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "761",
+   "direction": "D",
+   "airport_code": "PRG",
+   "country": "CZECH REPUBLIC",
+   "scheduled_time": "2026-12-08T06:55:00",
+   "updated_time": "2026-12-08T06:55:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "725",
+   "direction": "D",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-08T07:20:00",
+   "updated_time": "2026-12-08T07:20:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "701",
+   "direction": "D",
+   "airport_code": "OTP",
+   "country": "ROMANIA",
+   "scheduled_time": "2026-12-08T08:00:00",
+   "updated_time": "2026-12-08T08:00:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "885",
+   "direction": "D",
+   "airport_code": "BUS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-08T08:10:00",
+   "updated_time": "2026-12-08T08:10:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "972",
+   "direction": "A",
+   "airport_code": "JFK",
+   "country": "UNITED STATES",
+   "scheduled_time": "2026-12-08T08:10:00",
+   "updated_time": "2026-12-08T08:10:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "253",
+   "direction": "D",
+   "airport_code": "BER",
+   "country": "GERMANY",
+   "scheduled_time": "2026-12-08T09:00:00",
+   "updated_time": "2026-12-08T09:00:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "115",
+   "direction": "D",
+   "airport_code": "LTN",
+   "country": "UNITED KINGDOM",
+   "scheduled_time": "2026-12-08T09:25:00",
+   "updated_time": "2026-12-08T09:25:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "585",
+   "direction": "D",
+   "airport_code": "LCA",
+   "country": "CYPRUS",
+   "scheduled_time": "2026-12-08T10:00:00",
+   "updated_time": "2026-12-08T10:00:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "565",
+   "direction": "D",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-08T10:05:00",
+   "updated_time": "2026-12-08T10:05:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "911",
+   "direction": "D",
+   "airport_code": "ZNZ",
+   "country": "TANZANIA",
+   "scheduled_time": "2026-12-08T11:10:00",
+   "updated_time": "2026-12-08T11:10:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "729",
+   "direction": "D",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-08T12:00:00",
+   "updated_time": "2026-12-08T12:00:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "886",
+   "direction": "A",
+   "airport_code": "BUS",
+   "country": "GEORGIA",
+   "scheduled_time": "2026-12-08T14:00:00",
+   "updated_time": "2026-12-08T14:00:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "586",
+   "direction": "A",
+   "airport_code": "LCA",
+   "country": "CYPRUS",
+   "scheduled_time": "2026-12-08T14:10:00",
+   "updated_time": "2026-12-08T14:10:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "726",
+   "direction": "A",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-08T15:00:00",
+   "updated_time": "2026-12-08T15:00:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "566",
+   "direction": "A",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-08T15:20:00",
+   "updated_time": "2026-12-08T15:20:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "561",
+   "direction": "D",
+   "airport_code": "ATH",
+   "country": "GREECE",
+   "scheduled_time": "2026-12-08T15:45:00",
+   "updated_time": "2026-12-08T15:45:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "141",
+   "direction": "D",
+   "airport_code": "GNB",
+   "country": "FRANCE",
+   "scheduled_time": "2026-12-08T16:00:00",
+   "updated_time": "2026-12-08T16:00:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "347",
+   "direction": "D",
+   "airport_code": "FCO",
+   "country": "ITALY",
+   "scheduled_time": "2026-12-08T16:10:00",
+   "updated_time": "2026-12-08T16:10:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "301",
+   "direction": "D",
+   "airport_code": "BGY",
+   "country": "ITALY",
+   "scheduled_time": "2026-12-08T17:00:00",
+   "updated_time": "2026-12-08T17:00:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "583",
+   "direction": "D",
+   "airport_code": "LCA",
+   "country": "CYPRUS",
+   "scheduled_time": "2026-12-08T17:05:00",
+   "updated_time": "2026-12-08T17:05:00",
+   "status": "ON TIME"
+  },
+  {
+   "flight_number": "728",
+   "direction": "A",
+   "airport_code": "BUD",
+   "country": "HUNGARY",
+   "scheduled_time": "2026-12-08T17:10:00",
+   "updated_time": "2026-12-08T17:10:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "762",
+   "direction": "A",
+   "airport_code": "PRG",
+   "country": "CZECH REPUBLIC",
+   "scheduled_time": "2026-12-08T17:25:00",
+   "updated_time": "2026-12-08T17:25:00",
+   "status": "NOT FINAL"
+  },
+  {
+   "flight_number": "254",
+   "direction": "A",
+   "airport_code": "BER",
+   "country": "GERMANY",
+   "scheduled_time": "2026-12-08T18:25:00",
+   "updated_time": "2026-12-08T18:25:00",
+   "status": "NOT FINAL"
   }
  ]
 }
