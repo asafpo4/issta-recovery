@@ -29,6 +29,7 @@ from typing import Any, Protocol
 from langfuse import Langfuse, propagate_attributes
 
 from app.config import Settings
+from app.explain_guardrail import RULES
 from app.jobs import Job
 from app.llm import BedrockLlm, FakeLlm, LlmClient, LlmError
 
@@ -78,6 +79,47 @@ def _holds(state: dict) -> int:
     return sum(len(entry.options) for entry in state["held"].cases)
 
 
+# The explanation nodes (7.8): counts and fixed words only. No text, no passage, no query, no case id tied to a text.
+# They use .get(): a state without a key gives 0 (a summary must never raise).
+RAG_SOURCES = ("ragflow", "file", "none", "error")  # the only words "rag" may have
+GUARD_CODES = frozenset(code for code, _ in RULES)  # the only keys "reasons" may have
+
+
+def _situations_before_planning(state: dict) -> int:
+    # The distinct situations of the open cases. Imported here because job_graph imports this module.
+    try:
+        from app.job_graph import situations_by_case
+
+        return len(set(situations_by_case(state).values()))
+    except Exception:  # a missing key or a bad state: a count of 0 is enough for a trace
+        return 0
+
+
+def _count(state: dict, key: str) -> int:
+    value = state.get(key)
+    return len(value) if value is not None else 0
+
+
+def _number(state: dict, key: str) -> int:
+    value = state.get(key)
+    return value if type(value) is int else 0
+
+
+def _rag_source(state: dict) -> str:
+    value = state.get("rag_source")
+    return value if value in RAG_SOURCES else "none"
+
+
+def _reasons(state: dict) -> dict:
+    reasons = state.get("reasons") or {}
+    return {code: n for code, n in reasons.items() if code in GUARD_CODES and type(n) is int}
+
+
+def _model_texts(state: dict) -> int:
+    texts = state.get("texts") or {}
+    return sum(1 for situation in state.get("situations") or [] if situation in texts)
+
+
 # node name -> function(state) -> small dict. A node that is not listed here is summarized to {}.
 _INPUTS: dict[str, Callable[[dict], dict]] = {
     "split_cases": lambda s: {"cases": len(s["job"].cases)},
@@ -89,6 +131,10 @@ _INPUTS: dict[str, Callable[[dict], dict]] = {
     "choose": lambda s: {"cases": len(s["open_cases"]), "candidates": sum(len(v) for v in s["ranked"].values())},
     "hold": lambda s: {"cases_with_option": _cases_with_option(s)},
     "post_offers": lambda s: {"cases": len(s["held"].cases)},
+    "plan_explanations": lambda s: {"cases": _count(s, "open_cases"), "situations": _situations_before_planning(s)},
+    "explain": lambda s: {"pending": _count(s, "pending"), "attempt": _number(s, "attempt") + 1},  # the attempt now running
+    "guardrail": lambda s: {"drafts": _count(s, "drafts")},
+    "finalize_explanations": lambda s: {"pending": _count(s, "pending")},
 }
 # The output functions get the state AFTER the node (the state plus what the node returned): several nodes
 # return nothing and only post, so their numbers come from the state.
@@ -110,6 +156,10 @@ _OUTPUTS: dict[str, Callable[[dict], dict]] = {
     },
     # one refund offer per case, plus the held alternatives
     "post_offers": lambda s: {"posted": len(s["held"].cases), "offers_total": _holds(s) + len(s["held"].cases)},
+    "plan_explanations": lambda s: {"with_passages": _count(s, "passages"), "rag": _rag_source(s)},
+    "explain": lambda s: {"drafted": _count(s, "drafts"), "llm_errors": _number(s, "llm_errors")},
+    "guardrail": lambda s: {"accepted": _number(s, "accepted"), "rejected": _number(s, "rejected"), "reasons": _reasons(s)},
+    "finalize_explanations": lambda s: {"model": _model_texts(s), "template": _count(s, "situations") - _model_texts(s)},
 }
 
 

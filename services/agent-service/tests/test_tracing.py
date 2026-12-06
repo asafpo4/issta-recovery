@@ -640,3 +640,90 @@ def test_a_shut_down_client_is_never_given_to_the_next_test():
 
 def test_the_client_type_is_the_real_langfuse_client(traced):
     assert isinstance(traced.client, Langfuse)
+
+
+# ---------------------------------------------------------------- the explanation nodes (PR 7.8)
+from app.explain import Draft  # noqa: E402
+from app.explain_guardrail import RULES  # noqa: E402
+from app.law import Passage, Situation  # noqa: E402
+
+S_OUT, S_RET = Situation("outbound", True, True), Situation("return", True, False)
+EXPLAIN_NODES = {
+    "plan_explanations": ({"cases", "situations"}, {"with_passages", "rag"}),
+    "explain": ({"pending", "attempt"}, {"drafted", "llm_errors"}),
+    "guardrail": ({"drafts"}, {"accepted", "rejected", "reasons"}),
+    "finalize_explanations": ({"pending"}, {"model", "template"}),
+}
+
+
+def explain_state(**changes):
+    state = {
+        "open_cases": [object(), object(), object()],
+        "situations": [S_OUT, S_RET],
+        "passages": {S_OUT: [Passage("6(c)", "SECRET-PASSAGE")], S_RET: [Passage("12", "SECRET-PASSAGE")]},
+        "rag_source": "ragflow",
+        "texts": {S_OUT: "SECRET-FINAL-TEXT"},
+        "pending": [S_RET],
+        "drafts": {S_RET: Draft("SECRET-DRAFT")},
+        "attempt": 1, "calls": 2, "llm_errors": 0, "accepted": 1, "rejected": 1, "reasons": {"digit": 1},
+    }
+    return {**state, **changes}
+
+
+@pytest.mark.parametrize("name", sorted(EXPLAIN_NODES))
+def test_the_explanation_summaries_have_exactly_their_allow_listed_keys(name):
+    wanted_in, wanted_out = EXPLAIN_NODES[name]
+    state = explain_state()
+
+    assert set(tracing.summarize_node_output(name, state)) == wanted_out
+    if name != "plan_explanations":  # its input needs the held offers: see test_tracing_graph.py
+        assert set(tracing.summarize_node_input(name, state)) == wanted_in
+
+
+def test_the_explanation_summaries_hold_the_planned_numbers():
+    state = explain_state()
+
+    assert tracing.summarize_node_output("plan_explanations", state) == {"with_passages": 2, "rag": "ragflow"}
+    assert tracing.summarize_node_input("explain", state) == {"pending": 1, "attempt": 2}  # the attempt now running
+    assert tracing.summarize_node_output("explain", state) == {"drafted": 1, "llm_errors": 0}
+    assert tracing.summarize_node_input("guardrail", state) == {"drafts": 1}
+    assert tracing.summarize_node_output("guardrail", state) == {"accepted": 1, "rejected": 1, "reasons": {"digit": 1}}
+    assert tracing.summarize_node_input("finalize_explanations", state) == {"pending": 1}
+    assert tracing.summarize_node_output("finalize_explanations", state) == {"model": 1, "template": 1}
+
+
+@pytest.mark.parametrize("name", sorted(EXPLAIN_NODES))
+def test_a_summary_does_not_raise_when_keys_are_missing(name):
+    # A node that failed early leaves keys out. A summary must never raise (tracing never breaks a job).
+    wanted_in, wanted_out = EXPLAIN_NODES[name]
+
+    assert set(tracing.summarize_node_input(name, {})) == wanted_in
+    assert set(tracing.summarize_node_output(name, {})) == wanted_out
+    assert set(tracing.summarize_node_input(name, {"open_cases": None, "held": None})) == wanted_in
+
+
+def test_missing_keys_give_zero_and_none():
+    assert tracing.summarize_node_input("plan_explanations", {}) == {"cases": 0, "situations": 0}
+    assert tracing.summarize_node_output("plan_explanations", {}) == {"with_passages": 0, "rag": "none"}
+    assert tracing.summarize_node_output("explain", {}) == {"drafted": 0, "llm_errors": 0}
+    assert tracing.summarize_node_output("guardrail", {}) == {"accepted": 0, "rejected": 0, "reasons": {}}
+    assert tracing.summarize_node_output("finalize_explanations", {}) == {"model": 0, "template": 0}
+
+
+def test_rag_is_one_of_four_fixed_words_and_reasons_are_the_guardrail_codes_only():
+    for word in ("ragflow", "file", "none", "error"):
+        assert tracing.summarize_node_output("plan_explanations", {"rag_source": word})["rag"] == word
+    assert tracing.summarize_node_output("plan_explanations", {"rag_source": "http://rag.example/key"})["rag"] == "none"
+
+    reasons = {"digit": 2, "markup": 1, "a secret sentence": 5, "<script>": 1}
+    out = tracing.summarize_node_output("guardrail", {"reasons": reasons})["reasons"]
+    assert out == {"digit": 2, "markup": 1}
+    assert {code for code, _ in RULES} >= set(out)
+
+
+def test_no_summary_has_a_text_a_passage_or_a_draft():
+    state = explain_state()
+
+    for name in EXPLAIN_NODES:
+        text = repr((tracing.summarize_node_input(name, state), tracing.summarize_node_output(name, state)))
+        assert "SECRET" not in text
