@@ -21,8 +21,8 @@ ALL_SITUATIONS = [
 APPROVED_TEXT = (
     "About your rights\n"
     "Your flight was cancelled by the airline. Under the Aviation Services Law (Compensation and Assistance), 2012, "
-    "you may choose a refund of your ticket or a replacement flight (section 3(b)(2)). "
-    "You may also be owed compensation for each passenger, as listed above (Schedule 1, section 3(a)(4)). "
+    "you may choose a refund of your ticket or a replacement flight (section 6(a)(2)). "
+    "You may also be owed compensation for each passenger, as listed above (section 6(a)(3), Schedule 1). "
     "No compensation is owed if you were told early enough, or if the replacement flight leaves close enough to "
     "the original time (section 6(c)). "
     "The amounts and flights in this message were calculated by Issta's system from your booking."
@@ -78,11 +78,29 @@ def test_a_template_has_no_amount_date_time_or_flight(situation):
     assert not re.search(r"NIS|₪|\$|%", text)
 
 
-def test_the_leg_changes_the_refund_sentence():
-    outbound = template_text(Situation("outbound", True, True))
-    returning = template_text(Situation("return", True, True))
-    assert "refund of half of your ticket" in returning
-    assert "refund of half" not in outbound
+HALF_SENTENCE = (
+    "Because the cancelled flight is the return flight of a round-trip ticket, the refund is half of the "
+    "ticket price (section 3(b)(2))."
+)
+
+
+def test_the_return_flight_has_the_half_refund_sentence_and_the_outbound_flight_has_not():
+    for alternatives, owed in itertools.product((True, False), (True, False)):
+        assert HALF_SENTENCE in template_text(Situation("return", alternatives, owed))
+        assert "3(b)(2)" not in template_text(Situation("outbound", alternatives, owed))
+
+
+def test_the_choice_cites_6a2_and_the_compensation_cites_6a3():
+    owed = template_text(Situation("outbound", True, True))
+    assert "replacement flight (section 6(a)(2))" in owed
+    assert "(section 6(a)(3), Schedule 1)" in owed
+    assert "3(a)(4)" not in owed
+
+
+def test_the_return_choice_has_no_whole_ticket_wording():
+    assert "a refund or a replacement flight (section 6(a)(2))" in template_text(Situation("return", True, True))
+    assert "a refund (section 6(a)(2))" in template_text(Situation("return", False, True))
+    assert "refund of your ticket" not in template_text(Situation("return", True, True))
 
 
 def test_no_alternatives_leaves_out_the_replacement_flight():

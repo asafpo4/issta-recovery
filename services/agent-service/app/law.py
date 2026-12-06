@@ -15,11 +15,14 @@ from typing import Literal
 from app.jobs import CaseInfo
 from app.trips import AlternativePayload, Offer
 
-# section id -> short title. Only sections the code already uses. 6(b) and 12 are not cited by a template yet.
+# section id -> short title. 3(a)(4), 6(b) and 12 are not cited by a template; they are for the explanation.
+# The letters (a)(b)(c) are the law's Hebrew letters (alef)(bet)(gimel): our 6(c) is 6(gimel).
 SECTIONS: dict[str, str] = {
+    "6(a)(2)": "Refund or replacement flight, by the passenger's choice",
+    "6(a)(3)": "Compensation for a cancelled flight (Schedule 1)",
     "3(a)(4)": "Compensation per passenger (Schedule 1)",
-    "3(b)(2)": "Refund or replacement flight after a cancellation",
-    "6(b)": "Half compensation for a late replacement flight",
+    "3(b)(2)": "Round-trip ticket: refund of all of it for the outbound flight, half of it for the return flight",
+    "6(b)": "Half compensation when the accepted replacement lands only a little later",
     "6(c)": "No compensation when notice was early or the replacement is close in time",
     "12": "How distances are measured",
 }
@@ -55,18 +58,27 @@ def situation_of(case: CaseInfo, offers: list[Offer]) -> Situation:
 
 def template_text(situation: Situation) -> str:
     """The fixed rights text for a situation. Four sentences are fixed; three depend on the situation."""
-    # 1. What the traveler may choose. On the return flight the refund is half the ticket (section 3(b)(2)).
-    ticket = "a refund of your ticket" if situation.leg == "outbound" else "a refund of half of your ticket"
+    # 1. What the traveler may choose (section 6(a)(2)). On the return flight of a round-trip ticket the refund is
+    # half of the ticket (section 3(b)(2)); that is said in its own sentence.
+    if situation.leg == "outbound":
+        ticket = "a refund of your ticket"
+    else:
+        ticket = "a refund"
     choice = f"{ticket} or a replacement flight" if situation.has_alternatives else ticket
     parts = [
         "Your flight was cancelled by the airline.",
         f"Under the Aviation Services Law (Compensation and Assistance), 2012, you may choose {choice} "
-        "(section 3(b)(2)).",
+        "(section 6(a)(2)).",
     ]
+    if situation.leg == "return":
+        parts.append(
+            "Because the cancelled flight is the return flight of a round-trip ticket, the refund is half of the "
+            "ticket price (section 3(b)(2))."
+        )
     # 2. Compensation. The amounts are in the facts block above this text, so none is written here.
     if situation.compensation_owed:
         parts.append(
-            "You may also be owed compensation for each passenger, as listed above (Schedule 1, section 3(a)(4))."
+            "You may also be owed compensation for each passenger, as listed above (section 6(a)(3), Schedule 1)."
         )
         if situation.has_alternatives:
             parts.append(
