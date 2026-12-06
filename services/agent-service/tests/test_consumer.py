@@ -16,6 +16,17 @@ def send(sqs, settings, body):
     sqs.send_message(QueueUrl=queue.queue_url(sqs, settings), MessageBody=body)
 
 
+def prepare_queue(sqs, settings):
+    """Create the queue in THIS thread before a consumer thread starts.
+
+    moto's create_queue has no lock: it looks for the queue, and only then stores a new one. If the consumer's
+    first poll and this test's first send both create the queue at the same moment, each can build one, and
+    the later store replaces the other. A message sent to the replaced queue is lost, and the test then waits
+    for it until its limit. With the queue made first, only one thread ever creates it.
+    """
+    queue.queue_url(sqs, settings)
+
+
 def counts(sqs, settings):
     url = queue.queue_url(sqs, settings)
     attrs = sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["All"])["Attributes"]
@@ -146,6 +157,7 @@ def test_handler_error_log_has_the_class_name_not_the_text(sqs, settings, caplog
 
 # The thread
 def make_consumer(sqs, settings, handler):
+    prepare_queue(sqs, settings)
     return Consumer(sqs, settings, handler, wait_seconds=0, visibility_timeout=60, retry_delay=0.01)
 
 
@@ -210,6 +222,7 @@ def test_consumer_recovers_after_the_queue_is_deleted_and_recreated(sqs, setting
     # Why not make_consumer: its wait_seconds=0 makes the thread poll in a tight loop with no pause. Every moto
     # call is slow Python code, so that thread competes with this one and the delete-and-recreate step took
     # from 0.4 to 2.3 s (and sometimes more than the 5 s limit under load). A 1 s long poll lets it sleep.
+    prepare_queue(sqs, settings)  # see prepare_queue: the first create must not race with the consumer's
     consumer = Consumer(sqs, settings, lambda job: seen.append(job.disruption_id), wait_seconds=1, visibility_timeout=60, retry_delay=0.01)
     consumer.start()
     try:
@@ -243,6 +256,7 @@ def test_a_failing_handler_does_not_kill_the_thread(sqs, settings):
         if job.disruption_id == 1:
             raise RuntimeError("boom")
 
+    prepare_queue(sqs, settings)
     consumer = Consumer(sqs, settings, handler, wait_seconds=0, visibility_timeout=60, retry_delay=0.01)
     consumer.start()
     try:
