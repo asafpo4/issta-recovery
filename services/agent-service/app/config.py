@@ -20,6 +20,13 @@ class Settings(BaseSettings):
     suppliers_url: str  # required: no default. Where suppliers-sim runs
     trips_url: str  # required: no default. Where trips-service runs
     internal_key: SecretStr = Field(min_length=16)  # required: no default. Sent to trips-service, never printed
+    # The model settings. The defaults keep the running system on the fake model (nothing reaches AWS).
+    llm_mode: Literal["fake", "bedrock"] = "fake"
+    bedrock_model_id: str = Field("amazon.nova-pro-v1:0", min_length=1)
+    bedrock_region: str = Field("us-east-1", min_length=1)
+    llm_timeout_seconds: int = Field(15, ge=1, le=120)  # one call; the Bedrock client tries at most twice
+    # Local runs name the AWS profile (never the default chain); AWS uses the instance role, so it stays empty.
+    bedrock_aws_profile: str | None = Field(None, validate_default=True)
     sqs_endpoint_url: str | None  # required name; empty on AWS, the moto address under local
     jobs_queue_name: str  # required: no default
     aws_region: str  # required: no default
@@ -31,6 +38,20 @@ class Settings(BaseSettings):
         # local run can never reach another server by mistake.
         if info.data.get("app_env") == "local" and urlparse(value).hostname != "127.0.0.1":
             raise ValueError("with APP_ENV=local the host must be 127.0.0.1")
+        return value
+
+    @field_validator("bedrock_aws_profile")
+    @classmethod
+    def bedrock_profile_must_match_app_env(cls, value: str | None, info: ValidationInfo) -> str | None:
+        # Only checked in bedrock mode: fake mode never reads the profile.
+        value = value or None  # an empty value means "no profile"
+        if info.data.get("llm_mode") != "bedrock":
+            return value
+        app_env = info.data.get("app_env")
+        if app_env == "local" and value is None:
+            raise ValueError("with LLM_MODE=bedrock and APP_ENV=local it must name your AWS profile")
+        if app_env == "aws" and value is not None:
+            raise ValueError("with APP_ENV=aws it must be empty (the instance role is used)")
         return value
 
     @field_validator("sqs_endpoint_url")

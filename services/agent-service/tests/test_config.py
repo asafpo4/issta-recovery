@@ -160,3 +160,99 @@ def test_internal_key_must_have_16_characters(monkeypatch):
 
 def test_internal_key_is_not_in_the_settings_text():
     assert "test-internal-key" not in repr(get_settings())
+
+
+# The LLM settings (step 6.1). Defaults keep the running system on the fake model.
+LLM_NAMES = ["LLM_MODE", "BEDROCK_MODEL_ID", "BEDROCK_REGION", "LLM_TIMEOUT_SECONDS", "BEDROCK_AWS_PROFILE"]
+
+
+def test_llm_defaults_are_fake_and_safe(monkeypatch):
+    for name in LLM_NAMES:
+        monkeypatch.delenv(name, raising=False)
+
+    s = get_settings()
+
+    assert s.llm_mode == "fake"  # nothing reaches AWS by accident
+    assert s.bedrock_model_id == "amazon.nova-pro-v1:0"
+    assert s.bedrock_region == "us-east-1"
+    assert s.llm_timeout_seconds == 15
+    assert s.bedrock_aws_profile is None
+
+
+def test_llm_settings_load_from_the_environment(monkeypatch):
+    monkeypatch.setenv("LLM_MODE", "bedrock")
+    monkeypatch.setenv("BEDROCK_AWS_PROFILE", "issta-dev")
+    monkeypatch.setenv("BEDROCK_REGION", "us-west-2")
+    monkeypatch.setenv("BEDROCK_MODEL_ID", "amazon.nova-lite-v1:0")
+    monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "20")
+
+    s = get_settings()
+
+    assert (s.llm_mode, s.bedrock_aws_profile, s.bedrock_region) == ("bedrock", "issta-dev", "us-west-2")
+    assert (s.bedrock_model_id, s.llm_timeout_seconds) == ("amazon.nova-lite-v1:0", 20)
+
+
+@pytest.mark.parametrize("value", ["openai", "Fake", "", "bedrock "])
+def test_unknown_llm_mode_is_refused_with_its_name(monkeypatch, value):
+    monkeypatch.setenv("LLM_MODE", value)
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert "LLM_MODE" in str(exc.value)
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "121", "abc", "1.5"])
+def test_llm_timeout_must_be_a_whole_number_from_1_to_120(monkeypatch, value):
+    monkeypatch.setenv("LLM_TIMEOUT_SECONDS", value)
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert "LLM_TIMEOUT_SECONDS" in str(exc.value)
+
+
+@pytest.mark.parametrize("name", ["BEDROCK_MODEL_ID", "BEDROCK_REGION"])
+def test_bedrock_model_and_region_must_not_be_empty(monkeypatch, name):
+    monkeypatch.setenv(name, "")
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert name in str(exc.value)
+
+
+def test_local_bedrock_needs_a_profile(monkeypatch):
+    monkeypatch.setenv("LLM_MODE", "bedrock")
+    monkeypatch.delenv("BEDROCK_AWS_PROFILE", raising=False)
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert "BEDROCK_AWS_PROFILE" in str(exc.value)
+
+
+def test_aws_must_not_name_a_profile(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "aws")
+    monkeypatch.setenv("SQS_ENDPOINT_URL", "")
+    monkeypatch.setenv("LLM_MODE", "bedrock")
+    monkeypatch.setenv("BEDROCK_AWS_PROFILE", "issta-dev")
+
+    with pytest.raises(SystemExit) as exc:
+        get_settings()
+
+    assert "BEDROCK_AWS_PROFILE" in str(exc.value)
+
+
+def test_fake_mode_ignores_the_profile_rule(monkeypatch):
+    monkeypatch.setenv("LLM_MODE", "fake")
+    monkeypatch.setenv("BEDROCK_AWS_PROFILE", "issta-dev")
+
+    assert get_settings().bedrock_aws_profile == "issta-dev"
+
+
+def test_llm_settings_are_not_printed_in_the_settings_text(monkeypatch):
+    monkeypatch.setenv("LLM_MODE", "bedrock")
+    monkeypatch.setenv("BEDROCK_AWS_PROFILE", "issta-dev")
+
+    assert "AKIA" not in repr(get_settings())

@@ -21,6 +21,9 @@ def required_settings_env(monkeypatch):
     monkeypatch.setenv("SQS_ENDPOINT_URL", "http://127.0.0.1:5000")
     monkeypatch.setenv("JOBS_QUEUE_NAME", "asaf-issta-jobs")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
+    # The model settings: the fake model, and no AWS profile. A real .env must not switch on Bedrock in tests.
+    monkeypatch.setenv("LLM_MODE", "fake")
+    monkeypatch.setenv("BEDROCK_AWS_PROFILE", "")
     # get_settings() and the queue URL are cached. Clear both before and after each test.
     get_settings.cache_clear()
     queue.clear_queue_url_cache()
