@@ -1,5 +1,7 @@
 """Fixtures shared by the agent-service tests."""
 
+import os
+
 import boto3
 import pytest
 from moto import mock_aws
@@ -21,6 +23,21 @@ def required_settings_env(monkeypatch):
     monkeypatch.setenv("SQS_ENDPOINT_URL", "http://127.0.0.1:5000")
     monkeypatch.setenv("JOBS_QUEUE_NAME", "asaf-issta-jobs")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
+    # The model settings: the fake model, and no AWS profile. A real .env must not switch on Bedrock in tests.
+    monkeypatch.setenv("LLM_MODE", "fake")
+    monkeypatch.setenv("BEDROCK_AWS_PROFILE", "")
+    # LangGraph brings LangSmith, which sends run data to the cloud when tracing is switched on by environment
+    # variables. A stray one on a developer machine must never send job data out of a test run.
+    for name in ("LANGSMITH_TRACING", "LANGSMITH_API_KEY", "LANGSMITH_ENDPOINT", "LANGSMITH_PROJECT",
+                 "LANGCHAIN_TRACING_V2", "LANGCHAIN_API_KEY", "LANGCHAIN_ENDPOINT", "LANGCHAIN_PROJECT"):
+        monkeypatch.delenv(name, raising=False)
+    # Langfuse (step 6.5): tracing must be OFF in every test. Removing the variables is not enough, because
+    # Settings also reads the real .env, so the four settings are set to "" (an empty value means "not set").
+    # Any other LANGFUSE_* variable (debug, base url, ...) is removed so the SDK cannot pick it up.
+    for name in [n for n in os.environ if n.startswith("LANGFUSE_")]:
+        monkeypatch.delenv(name, raising=False)
+    for name in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_HOST", "LANGFUSE_TRACING_ENVIRONMENT"):
+        monkeypatch.setenv(name, "")
     # get_settings() and the queue URL are cached. Clear both before and after each test.
     get_settings.cache_clear()
     queue.clear_queue_url_cache()

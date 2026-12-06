@@ -47,7 +47,9 @@ The same code runs on the laptop and on the t3.medium; only the `.env` file diff
 | `JOBS_QUEUE_NAME` | `asaf-issta-jobs` (the code looks up the URL from the name) | `asaf-issta-jobs` |
 | `AWS_REGION` | `us-east-1` | `us-east-1` |
 | `WEBHOOK_KEY` (webhook and Lambda), `DEMO_KEY` (added in M3, not before: the demo page is local only in PR 5) | any local value | from GitHub secrets |
-| `LLM_MODE` | `fake` or `bedrock` | `bedrock` |
+| `LLM_MODE` | `fake` or `bedrock` (default `fake`: the model counts as unavailable, nothing reaches AWS) | `bedrock` |
+| `BEDROCK_MODEL_ID`, `BEDROCK_REGION`, `LLM_TIMEOUT_SECONDS` | defaults `amazon.nova-pro-v1:0`, `us-east-1`, `15` | same |
+| `BEDROCK_AWS_PROFILE` | your profile name (required for `bedrock` under local, read only in bedrock mode) | empty (the instance role) |
 | `RAGFLOW_URL`, `RAGFLOW_API_KEY`, `RAGFLOW_DATASET_ID` | empty: fixed template | private address of RAGFlow |
 | `EMAIL_MODE`, `SES_SENDER`, `SES_VERIFIED_TO` | `store` (no send) | `ses` + your verified address |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` | your Langfuse project | same |
