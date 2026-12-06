@@ -1,5 +1,6 @@
 """Settings for agent-service: read from environment variables and from .env."""
 
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -11,6 +12,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SERVICE_NAME = "agent-service"
 SERVICE_DIR = Path(__file__).resolve().parents[1]
+LANGFUSE_ENVIRONMENT = re.compile(r"[a-z0-9_-]{1,40}")
 
 
 class Settings(BaseSettings):
@@ -27,6 +29,11 @@ class Settings(BaseSettings):
     llm_timeout_seconds: int = Field(15, ge=1, le=120)  # one call; the Bedrock client tries at most twice
     # Local runs name the AWS profile (never the default chain); AWS uses the instance role, so it stays empty.
     bedrock_aws_profile: str | None = Field(None, validate_default=True)
+    # Langfuse tracing (step 6.5). All optional: with none of the three connection values set, tracing is off.
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: SecretStr | None = None  # never printed
+    langfuse_host: str | None = Field(None, validate_default=True)  # checked last: it also checks the other two
+    langfuse_tracing_environment: str | None = None
     sqs_endpoint_url: str | None  # required name; empty on AWS, the moto address under local
     jobs_queue_name: str  # required: no default
     aws_region: str  # required: no default
@@ -53,6 +60,54 @@ class Settings(BaseSettings):
         if app_env == "aws" and value is not None:
             raise ValueError("with APP_ENV=aws it must be empty (the instance role is used)")
         return value
+
+    @field_validator("langfuse_public_key", "langfuse_secret_key", "langfuse_tracing_environment", mode="before")
+    @classmethod
+    def langfuse_empty_means_not_set(cls, value):
+        # An empty value (as in .env.example) means "not set".
+        return None if value == "" else value
+
+    @field_validator("langfuse_tracing_environment")
+    @classmethod
+    def langfuse_environment_must_fit_langfuse(cls, value: str | None) -> str | None:
+        # Langfuse accepts lowercase letters, digits, "-" and "_", at most 40 characters, not starting with "langfuse".
+        if value is not None and not (LANGFUSE_ENVIRONMENT.fullmatch(value) and not value.startswith("langfuse")):
+            raise ValueError("use 1 to 40 characters of a-z, 0-9, - and _, not starting with 'langfuse'")
+        return value
+
+    @field_validator("langfuse_host", mode="before")
+    @classmethod
+    def langfuse_empty_host_means_not_set(cls, value):
+        return None if value == "" else value
+
+    @field_validator("langfuse_host")
+    @classmethod
+    def langfuse_connection_is_all_or_nothing(cls, value: str | None, info: ValidationInfo) -> str | None:
+        # Declared after the two keys, so info.data already has them. The messages never hold a value.
+        has_all = bool(info.data.get("langfuse_public_key")) and bool(info.data.get("langfuse_secret_key"))
+        has_any = bool(info.data.get("langfuse_public_key")) or bool(info.data.get("langfuse_secret_key"))
+        if value is None:
+            if has_any:
+                raise ValueError("set all of LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and LANGFUSE_HOST, or none of them")
+            return None
+        if not has_all:
+            raise ValueError("set all of LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and LANGFUSE_HOST, or none of them")
+        parts = urlparse(value)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("must be an http(s) URL such as https://us.cloud.langfuse.com")
+        # The secret key travels in a header: plain http only for a Langfuse running on this machine.
+        if parts.scheme == "http" and parts.hostname != "127.0.0.1":
+            raise ValueError("plain http is allowed only for 127.0.0.1; use https")
+        return value
+
+    @property
+    def langfuse_enabled(self) -> bool:
+        # The validators guarantee that the three are set together.
+        return self.langfuse_host is not None
+
+    @property
+    def langfuse_environment(self) -> str:
+        return self.langfuse_tracing_environment or self.app_env
 
     @field_validator("sqs_endpoint_url")
     @classmethod

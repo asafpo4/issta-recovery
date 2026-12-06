@@ -11,7 +11,7 @@ LangGraph in four lines (this is all we use of it):
 We use no checkpointer, so nothing is saved between runs: saving the plan is PR 10.
 
 Why a graph at all: the steps are the same as before, but now each one is a named node, so the flow can be
-drawn, tested by its edges, and traced step by step (6.5, Langfuse: one span per node).
+drawn, tested by its edges, and traced step by step (6.5, Langfuse: one span per node, see app/tracing.py).
 
 Failures: an exception raised inside a node leaves graph.invoke() unchanged (same class, nothing wrapped).
 So SupplierError and TripsError still reach the consumer, which keeps the message on the queue.
@@ -42,6 +42,7 @@ from app.rules.cancellation import CancellationAmounts, cancellation_amounts
 from app.rules.distances import DistanceTable, UnknownAirport
 from app.rules.tiers import distance_tier
 from app.suppliers import SeatBlock, hold_seats
+from app.tracing import NULL_TRACER, Tracer
 from app.trips import AlternativePayload, Offer, RefundPayload, post_offers
 
 logger = logging.getLogger(__name__)
@@ -110,6 +111,7 @@ class JobGraphDeps:
     distances: DistanceTable
     amounts_table: AmountsTable
     llm: LlmClient  # built once by the caller (get_llm_client), never here
+    tracer: Tracer = NULL_TRACER  # tracing is off unless the caller passes one (6.5)
 
 
 def build_graph(deps: JobGraphDeps):
@@ -223,15 +225,20 @@ def build_graph(deps: JobGraphDeps):
 
     # ---------------------------------------------------------------- wiring
     graph = StateGraph(JobState)
-    graph.add_node("split_cases", split_cases)
-    graph.add_node("post_contact", post_contact)
-    graph.add_node("compute_amounts", compute_amounts)
-    graph.add_node("post_no_offers", post_no_offers)
-    graph.add_node("search_blocks", search_blocks)
-    graph.add_node("rank", rank)
-    graph.add_node("choose", choose)
-    graph.add_node("hold", hold)
-    graph.add_node("post_offers", post_offers_node)
+
+    def add(name: str, node) -> None:
+        # Each node goes through the tracer: a span per node. With tracing off this adds the node unchanged.
+        graph.add_node(name, deps.tracer.wrap_node(name, node))
+
+    add("split_cases", split_cases)
+    add("post_contact", post_contact)
+    add("compute_amounts", compute_amounts)
+    add("post_no_offers", post_no_offers)
+    add("search_blocks", search_blocks)
+    add("rank", rank)
+    add("choose", choose)
+    add("hold", hold)
+    add("post_offers", post_offers_node)
 
     graph.add_edge(START, "split_cases")
     graph.add_edge("split_cases", "post_contact")

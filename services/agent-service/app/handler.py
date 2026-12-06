@@ -23,6 +23,7 @@ from app.jobs import Job
 from app.llm import LlmClient, get_llm_client
 from app.rules.amounts import AmountsTable
 from app.rules.distances import DistanceTable
+from app.tracing import NULL_TRACER, Tracer
 
 
 def make_handler(
@@ -33,22 +34,27 @@ def make_handler(
     amounts_table: AmountsTable,
     clock: Callable[[], datetime],
     llm: LlmClient | None = None,
+    tracer: Tracer | None = None,
 ) -> Callable[[Job], None]:
     """Returns the function the consumer calls for each job. Everything it needs is passed in, so tests can
     give it fake clients, a fixed clock and a FakeLlm. llm=None builds the client chosen by LLM_MODE (the
-    service passes it explicitly, built once at start)."""
+    service passes it explicitly, built once at start). tracer=None means tracing is off (app/tracing.py)."""
+    tracer = tracer or NULL_TRACER
     graph = build_graph(JobGraphDeps(
         internal_key=settings.internal_key.get_secret_value(),
         suppliers_client=suppliers_client,
         trips_client=trips_client,
         distances=distances,
         amounts_table=amounts_table,
-        llm=llm if llm is not None else get_llm_client(settings),
+        llm=tracer.wrap_llm(llm if llm is not None else get_llm_client(settings)),  # the model call = a generation
+        tracer=tracer,
     ))
 
     def handle(job: Job) -> None:
         # The graph is compiled once (above); each job is one run. The clock is read here, once, and travels in
-        # the state. Exceptions of the nodes come out of invoke() unchanged.
-        graph.invoke({"job": job, "now": clock()})
+        # the state. Exceptions of the nodes come out of invoke() unchanged. The whole run is one trace (the root
+        # span); finish() adds the allocation source and reason from the final state.
+        with tracer.job_run(job) as run:
+            run.finish(graph.invoke({"job": job, "now": clock()}))
 
     return handle
