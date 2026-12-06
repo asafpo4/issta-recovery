@@ -220,7 +220,8 @@ def test_the_graph_has_the_planned_nodes_and_edges():
     nodes = set(drawing.nodes) - {"__start__", "__end__"}
     edges = {(e.source, e.target, e.conditional) for e in drawing.edges}
     assert nodes == {"split_cases", "post_contact", "compute_amounts", "post_no_offers", "search_blocks",
-                     "rank", "choose", "hold", "post_offers"}
+                     "rank", "choose", "hold", "plan_explanations", "explain", "guardrail",
+                     "finalize_explanations", "post_offers"}
     assert edges == {
         ("__start__", "split_cases", False),
         ("split_cases", "post_contact", False),
@@ -232,7 +233,13 @@ def test_the_graph_has_the_planned_nodes_and_edges():
         ("search_blocks", "rank", False),
         ("rank", "choose", False),
         ("choose", "hold", False),
-        ("hold", "post_offers", False),
+        ("hold", "plan_explanations", False),
+        ("plan_explanations", "explain", True),  # there are passages for a situation
+        ("plan_explanations", "finalize_explanations", True),  # no retriever, no passages: the template
+        ("explain", "guardrail", False),
+        ("guardrail", "explain", True),  # the retry back-edge
+        ("guardrail", "finalize_explanations", True),
+        ("finalize_explanations", "post_offers", False),
         ("post_offers", "__end__", False),
     }
 

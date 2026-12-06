@@ -11,6 +11,7 @@ from app.execute import router as execute_router
 from app.handler import make_handler
 from app.llm import get_llm_client
 from app.queue import get_sqs_client
+from app.rag import get_retriever
 from app.rules.amounts import load_amounts
 from app.rules.distances import load_distances
 from app.suppliers import get_suppliers_client
@@ -41,6 +42,7 @@ async def lifespan(app: FastAPI):
         lambda: datetime.now(timezone.utc),
         get_llm_client(settings),  # built once; making the client calls nothing (the first call is the first job)
         tracer,
+        retriever=get_retriever(settings),  # built once; a bad law file stops the service here, at start
     )
     consumer = Consumer(get_sqs_client(settings), settings, handler)
     consumer.start()

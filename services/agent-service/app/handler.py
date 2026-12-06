@@ -21,9 +21,12 @@ from app.config import Settings
 from app.job_graph import JobGraphDeps, build_graph
 from app.jobs import Job
 from app.llm import LlmClient, get_llm_client
+from app.rag import LawRetriever
 from app.rules.amounts import AmountsTable
 from app.rules.distances import DistanceTable
 from app.tracing import NULL_TRACER, Tracer
+
+RECURSION_LIMIT = 40  # the longest job path is about 14 node visits; the bound is explicit, not LangGraph's default
 
 
 def make_handler(
@@ -35,10 +38,12 @@ def make_handler(
     clock: Callable[[], datetime],
     llm: LlmClient | None = None,
     tracer: Tracer | None = None,
+    retriever: LawRetriever | None = None,
 ) -> Callable[[Job], None]:
     """Returns the function the consumer calls for each job. Everything it needs is passed in, so tests can
     give it fake clients, a fixed clock and a FakeLlm. llm=None builds the client chosen by LLM_MODE (the
-    service passes it explicitly, built once at start). tracer=None means tracing is off (app/tracing.py)."""
+    service passes it explicitly, built once at start). tracer=None means tracing is off (app/tracing.py).
+    retriever=None means no law passages: every case gets the fixed template and the model is not asked to explain."""
     tracer = tracer or NULL_TRACER
     graph = build_graph(JobGraphDeps(
         internal_key=settings.internal_key.get_secret_value(),
@@ -48,6 +53,8 @@ def make_handler(
         amounts_table=amounts_table,
         llm=tracer.wrap_llm(llm if llm is not None else get_llm_client(settings)),  # the model call = a generation
         tracer=tracer,
+        retriever=retriever,
+        explain_budget_seconds=settings.explain_budget_seconds,
     ))
 
     def handle(job: Job) -> None:
@@ -55,6 +62,6 @@ def make_handler(
         # the state. Exceptions of the nodes come out of invoke() unchanged. The whole run is one trace (the root
         # span); finish() adds the allocation source and reason from the final state.
         with tracer.job_run(job) as run:
-            run.finish(graph.invoke({"job": job, "now": clock()}))
+            run.finish(graph.invoke({"job": job, "now": clock()}, config={"recursion_limit": RECURSION_LIMIT}))
 
     return handle

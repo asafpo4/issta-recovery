@@ -131,6 +131,14 @@ def alt(flight, hold_id, compensation, expires, when):
             "scheduled_time": when, "hold_id": hold_id, "compensation_amount": compensation, "expires_at": expires}
 
 
+def without_explanation(body):
+    """The body of a post, without its explanation. Since PR 7.7 every post that has offers also has the rights text
+    (the fixed template while there is no retriever); these tests are about the offers, so the text is checked here
+    only for its heading and then left out. The texts themselves are tested in test_job_graph_explain.py."""
+    assert body["explanation"].startswith("About your rights\n")
+    return {key: value for key, value in body.items() if key != "explanation"}
+
+
 def refund(amount, compensation):
     return {"kind": "REFUND", "refund_amount": amount, "compensation_amount": compensation}
 
@@ -154,7 +162,7 @@ def run_real(settings):
 def test_real_numbers_case_1_outbound_two_passengers(settings):
     _, trips = run_real(settings)
 
-    assert trips.body(1) == {"offers": [
+    assert without_explanation(trips.body(1)) == {"offers": [
         alt("569", 1, "0.00", "2026-12-03T12:00:00Z", "2026-12-03T15:45:00Z"),
         alt("563", 3, "3060.00", "2026-12-03T05:10:00Z", "2026-12-03T08:10:00Z"),
         refund("1840.00", "0.00"),  # 920 x 2; compensation 0 because the held 569 is exempt (Q1)
@@ -164,7 +172,7 @@ def test_real_numbers_case_1_outbound_two_passengers(settings):
 def test_real_numbers_case_2_return_one_passenger_gets_half_the_refund(settings):
     _, trips = run_real(settings)
 
-    assert trips.body(2) == {"offers": [
+    assert without_explanation(trips.body(2)) == {"offers": [
         alt("569", 2, "0.00", "2026-12-03T12:00:00Z", "2026-12-03T15:45:00Z"),
         alt("563", 4, "1530.00", "2026-12-03T05:10:00Z", "2026-12-03T08:10:00Z"),
         refund("460.00", "0.00"),  # 920 x 1 x 1/2
@@ -210,7 +218,7 @@ def test_a_case_with_no_option_gets_the_refund_only(settings):
     build(settings, suppliers, trips)(job([case(1, 2)]))
 
     # No seat anywhere: 920 x 2 refund, and no alternative is held, so the full compensation 1,530 x 2.
-    assert trips.body(1) == {"offers": [refund("1840.00", "3060.00")]}
+    assert without_explanation(trips.body(1)) == {"offers": [refund("1840.00", "3060.00")]}
     assert suppliers.hold_calls == []
 
 
@@ -219,7 +227,7 @@ def test_notice_of_14_days_or_more_owes_no_compensation_when_nothing_is_offered(
 
     build(settings, FakeSuppliers(real_blocks(free=0)), trips)(job([case(1, 2)], notice_days=20))
 
-    assert trips.body(1) == {"offers": [refund("1840.00", "0.00")]}
+    assert without_explanation(trips.body(1)) == {"offers": [refund("1840.00", "0.00")]}
 
 
 def test_a_return_leg_halves_the_refund_but_not_the_compensation(settings):
@@ -228,7 +236,7 @@ def test_a_return_leg_halves_the_refund_but_not_the_compensation(settings):
 
     build(settings, FakeSuppliers(only_563), trips)(job([case(1, 1, leg="return")]))
 
-    assert trips.body(1) == {"offers": [
+    assert without_explanation(trips.body(1)) == {"offers": [
         alt("563", 1, "1530.00", "2026-12-03T05:10:00Z", "2026-12-03T08:10:00Z"),
         refund("460.00", "1530.00"),  # no exempt alternative: the band's full compensation, not halved
     ]}

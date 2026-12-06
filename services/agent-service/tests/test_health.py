@@ -58,3 +58,34 @@ def test_the_lifespan_builds_the_real_handler_not_the_placeholder(monkeypatch):
 
     assert not hasattr(consumer_module, "handle_job")
     assert handler.__module__ == "app.handler"
+
+
+def test_the_lifespan_builds_the_retriever_once_and_gives_it_to_the_handler(monkeypatch):
+    from app.law import Passage
+    from app.rag import FakeRetriever
+
+    retriever = FakeRetriever([Passage("6(c)", "x")])
+    built, given = [], []
+    real_make_handler = main_module.make_handler
+    monkeypatch.setattr(main_module, "get_retriever", lambda settings: built.append(settings) or retriever)
+    monkeypatch.setattr(main_module, "make_handler", lambda *a, **k: given.append(k.get("retriever")) or real_make_handler(*a, **k))
+
+    with mock_aws():
+        monkeypatch.setattr(main_module, "get_sqs_client", lambda settings: boto3.client("sqs", region_name="us-east-1"))
+        with TestClient(app):
+            pass
+
+    assert len(built) == 1 and given == [retriever]
+
+
+def test_a_bad_law_file_stops_the_service_at_start(monkeypatch, tmp_path):
+    import pytest
+
+    bad = tmp_path / "bad.json"
+    bad.write_text("not json")
+    monkeypatch.setenv("LAW_PASSAGES_FILE", str(bad))
+    monkeypatch.setattr(main_module, "get_sqs_client", lambda settings: None)
+
+    with pytest.raises(ValueError):
+        with TestClient(app):
+            pass
