@@ -199,6 +199,8 @@ SENTINEL_PRICE = "123456.78"
 ALLOWED_KEYS = {
     "langfuse.internal.is_app_root",
     "langfuse.environment",
+    # The Langfuse SDK fills this from CI environment variables (a commit id), not personal data.
+    "langfuse.release",
     "langfuse.trace.name",
     "langfuse.trace.tags",
     "session.id",
