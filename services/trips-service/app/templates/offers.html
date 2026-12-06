@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Your offers{% endblock %}
+{# Only a page with an explanation gets the rule: the line break of the text is kept by CSS, not by |safe. #}
+{% block style %}{% if explanation %}.rights { white-space: pre-line; }{% endif %}{% endblock %}
 {% block body %}
 <h1>Your flight was cancelled</h1>
 {% if alternatives %}
@@ -37,5 +39,8 @@
     <button type="submit">Choose the refund</button>
   </form>
 </div>
+{% endif %}
+{% if explanation %}
+<div class="rights">{{ explanation }}</div>
 {% endif %}
 {% endblock %}

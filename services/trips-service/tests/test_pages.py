@@ -323,3 +323,51 @@ def test_chosen_page_says_it_is_not_finished_and_offers_the_button(api, db, chos
     assert "have not finished it yet" in text and "still finishing" in text
     assert "safe to press" in text and "Finish now" in text
     assert "Your choice is confirmed" not in text
+
+
+# ---------- the explanation (step 7.6) ----------
+
+RIGHTS = "About your rights\nYou may choose a refund or a replacement flight (section 6(a)(2))."
+
+
+def set_explanation(db, case_id, text):
+    db.execute("UPDATE case_ SET explanation = %s WHERE id = %s", (text, case_id))
+    db.commit()
+
+
+def test_the_page_shows_the_explanation_under_the_offers(api, db):
+    case = two_alternatives_and_refund(db)
+    set_explanation(db, case.case_id, RIGHTS)
+
+    response = api.get(f"/offers/{case.token}")
+
+    assert response.status_code == 200
+    assert "About your rights\nYou may choose a refund or a replacement flight (section 6(a)(2))." in response.text
+    assert response.text.index("Choose the refund") < response.text.index("About your rights")
+    assert "white-space: pre-line" in response.text  # the line break is kept by CSS, not by |safe
+    check_page_headers(response)  # the same headers and the same CSP as before
+
+
+def test_html_in_the_explanation_is_escaped(api, db):
+    case = two_alternatives_and_refund(db)
+    set_explanation(db, case.case_id, "About your rights\n<script>alert(1)</script> & <b>bold</b>")
+
+    text = api.get(f"/offers/{case.token}").text
+
+    assert "<script>alert" not in text and "<b>bold" not in text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; &lt;b&gt;bold&lt;/b&gt;" in text
+
+
+def test_a_case_without_an_explanation_shows_the_page_as_before(api, db):
+    case = two_alternatives_and_refund(db)
+
+    text = api.get(f"/offers/{case.token}").text
+
+    assert "About your rights" not in text and "pre-line" not in text and "rights" not in text.lower()
+
+
+def test_a_refund_only_case_shows_the_explanation_too(api, db):
+    case = add_offered_case(db, status="CONTACT", refund=("920.00", "0.00"))
+    set_explanation(db, case.case_id, RIGHTS)
+
+    assert "About your rights" in api.get(f"/offers/{case.token}").text
