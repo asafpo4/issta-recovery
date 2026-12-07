@@ -3,19 +3,30 @@
 Order: (1) the choice was committed as CHOSEN (pages.py). (2) read what to confirm and release, in a short
 transaction. (3) call agent-service with NO transaction and NO lock open (the call can take 20 s). (4) in a new
 transaction set the case DONE and write the segments, the booking and the confirmation notification.
-If the agent fails, the case stays CHOSEN and the traveler presses the same button again: every step is
-safe to repeat (agent-service and suppliers-sim answer 200 again).
+Every step is safe to repeat (agent-service and suppliers-sim answer 200 again). If the agent fails:
+- 409 (the chosen hold is lost): the choice fails at once.
+- anything else: the case stays CHOSEN. The traveler may press the button again, and the timer retries.
+  After 3 failed TIMER retries: if the seat was not confirmed the choice fails, and if only releases failed
+  (or it is a refund) the case is finished anyway.
+A failed choice is CONTACT with no chosen offer: the refund can still be chosen, no alternative can.
 """
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 
 import httpx2
 import psycopg
 
-from app.agent import AgentError, post_execute
+from app.agent import AgentConflict, AgentError, post_execute
+from app.config import get_settings
 from app.feed import DELAY_5H
-from app.messages import confirmation_text_alternative, confirmation_text_refund
+from app.messages import (
+    confirmation_text_alternative,
+    confirmation_text_refund,
+    failed_choice_text,
+    failed_delay_choice_text,
+)
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +36,22 @@ PLAN_QUERY = """
     LEFT JOIN offer o ON o.case_id = c.id
     WHERE c.id = %s
     ORDER BY o.id
+"""
+
+
+MAX_TIMER_TRIES = 3
+
+# The flight and the booking of a case. delayed: a delay whose legs are still 'time_changed' (a cancellation that
+# follows a delay cancels the legs). Parameters: DELAY_5H, case id. timers.py uses it too.
+CASE_FACTS = """
+    SELECT f.flight_number, f.direction, f.airport_code, d.new_time, b.status,
+           d.type = %s AND EXISTS (SELECT 1 FROM segment s WHERE s.booking_id = c.booking_id
+                                   AND s.flight_id = d.flight_id AND s.status = 'time_changed')
+    FROM case_ c
+    JOIN booking b ON b.id = c.booking_id
+    JOIN disruption d ON d.id = c.disruption_id
+    JOIN flight f ON f.id = d.flight_id
+    WHERE c.id = %s
 """
 
 
@@ -132,8 +159,61 @@ def complete(conn: psycopg.Connection, case_id: int) -> bool:
     return done
 
 
-def finish_choice(conn: psycopg.Connection, agent: httpx2.Client, key: str, case_id: int) -> bool:
-    """Run the saga, then complete. True = the case is DONE. False = it stays CHOSEN (the page says so)."""
+def _fail(conn: psycopg.Connection, case_id: int, now: datetime) -> bool:
+    """CHOSEN back to CONTACT, with the email, in one transaction. False = another request got there first."""
+    with conn.transaction():
+        row = conn.execute(
+            "UPDATE case_ SET status = 'CONTACT', chosen_offer_id = NULL, chosen_at = NULL, choice_attempts = 0 "
+            "WHERE id = %s AND status = 'CHOSEN' RETURNING token, token_expires_at",
+            (case_id,),
+        ).fetchone()
+        if row is None:
+            return False
+        token, token_expires_at = row
+        flight_number, direction, airport_code, new_time, _, delayed = conn.execute(
+            CASE_FACTS, (DELAY_5H, case_id)
+        ).fetchone()
+        refund = conn.execute(
+            "SELECT refund_amount, compensation_amount FROM offer WHERE case_id = %s AND kind = 'REFUND'", (case_id,)
+        ).fetchone()
+        link = None
+        if refund and token and token_expires_at > now:
+            link = f"{get_settings().public_base_url.rstrip('/')}/offers/{token}"
+        if delayed and new_time > now:
+            body = failed_delay_choice_text(flight_number, direction, airport_code, new_time, link)
+        else:
+            body = failed_choice_text(*(refund if link else (None, None)), link)
+        conn.execute("INSERT INTO notification (case_id, channel, body) VALUES (%s, 'email', %s)", (case_id, body))
+    return True
+
+
+def fail_choice(conn: psycopg.Connection, agent: httpx2.Client, key: str, case_id: int, plan: Plan, now: datetime) -> None:
+    """Undo the choice, then release its holds. The release is best effort: a hold left over ends by itself."""
+    if not _fail(conn, case_id, now):
+        return
+    holds = ([plan.confirm_hold_id] if plan.confirm_hold_id is not None else []) + plan.release_hold_ids
+    if holds:
+        try:
+            post_execute(agent, key, case_id, None, sorted(holds), f"x{case_id}")
+        except AgentError as exc:
+            log.warning("choose case=%s: the holds of the failed choice were not all released: %s", case_id, exc)
+
+
+def _count_try(conn: psycopg.Connection, case_id: int) -> int:
+    """One more failed timer retry. Returns the count, or 0 when the case is no longer CHOSEN."""
+    with conn.transaction():
+        row = conn.execute(
+            "UPDATE case_ SET choice_attempts = choice_attempts + 1 WHERE id = %s AND status = 'CHOSEN' "
+            "RETURNING choice_attempts",
+            (case_id,),
+        ).fetchone()
+    return row[0] if row else 0
+
+
+def finish_choice(
+    conn: psycopg.Connection, agent: httpx2.Client, key: str, case_id: int, now: datetime, from_timer: bool = False
+) -> bool:
+    """Run the saga, then complete. True = the case is DONE. False = it is still CHOSEN, or the choice failed."""
     plan = read_plan(conn, case_id)
     if plan.status == "DONE":
         return True  # the same choice again: nothing to call, nothing to write
@@ -142,7 +222,17 @@ def finish_choice(conn: psycopg.Connection, agent: httpx2.Client, key: str, case
     if plan.needs_agent:
         try:
             post_execute(agent, key, case_id, plan.confirm_hold_id, plan.release_hold_ids, f"x{case_id}")
+        except AgentConflict as exc:
+            log.warning("choose case=%s: the choice failed: %s", case_id, exc)
+            fail_choice(conn, agent, key, case_id, plan, now)
+            return False
         except AgentError as exc:
             log.warning("choose case=%s: agent-service did not finish: %s", case_id, exc)
-            return False
+            if not from_timer or _count_try(conn, case_id) < MAX_TIMER_TRIES:
+                return False
+            # The last try. Without a seat to confirm (a refund), or with the seat confirmed, only releases are
+            # left and those holds end by themselves: finish. Otherwise the traveler has no seat.
+            if plan.confirm_hold_id is not None and exc.confirmed != plan.confirm_hold_id:
+                fail_choice(conn, agent, key, case_id, plan, now)
+                return False
     return complete(conn, case_id)

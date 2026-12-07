@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     public_base_url: str  # required: no default. The start of the offer links in the notifications
     agent_url: str  # required: no default. Where agent-service runs (it runs the traveler's choice)
 
+    timer_interval_seconds: int = Field(300, ge=0)  # how often the timers run; 0 switches them off
+
     @field_validator("sqs_endpoint_url")
     @classmethod
     def sqs_endpoint_must_match_app_env(cls, value: str | None, info: ValidationInfo) -> str | None:

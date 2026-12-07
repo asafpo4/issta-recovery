@@ -6,12 +6,13 @@ so two requests for the last seats are serialized by the row lock and the second
 fails on the CHECK. That failure becomes a 409.
 """
 
-from datetime import timezone
+from datetime import datetime, timezone
 
 import psycopg
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import AwareDatetime, BaseModel, Field
 
+from app.config import get_settings
 from app.db import connect
 from app.seats import Direction
 
@@ -24,7 +25,7 @@ class HoldIn(BaseModel):
     direction: Direction
     scheduled_time: AwareDatetime  # a naive datetime is rejected with 422
     passengers: int = Field(ge=1)
-    expires_at: AwareDatetime  # stored only: the job that releases old holds comes in M2
+    expires_at: AwareDatetime  # POST /seat-holds/expire releases the hold after this time
 
 
 class HoldOut(BaseModel):
@@ -131,6 +132,38 @@ def finish_hold(hold_id: int, new_status: str, block_update: str) -> HoldOut:
     if hold.status != new_status:
         raise HTTPException(status_code=409, detail=f"The hold is already {hold.status}")
     return hold
+
+
+class ExpireIn(BaseModel):
+    keep_hold_ids: list[int]  # never released: choices of travelers that are still being run
+    now: AwareDatetime | None = None  # used only with APP_ENV=local (the demo moves the clock)
+
+
+# One statement: the holds are marked and their seats freed together. A hold that is confirmed at the same
+# moment is locked by one of the two, and the other then sees that it is no longer HELD.
+EXPIRE = """
+    WITH ended AS (
+        UPDATE seat_hold SET status = 'RELEASED'
+        WHERE status = 'HELD' AND expires_at <= %(now)s AND NOT (id = ANY(%(keep)s::bigint[]))
+        RETURNING seat_block_id, passengers
+    ), freed AS (
+        UPDATE seat_block b SET held = b.held - e.n
+        FROM (SELECT seat_block_id, SUM(passengers) AS n FROM ended GROUP BY seat_block_id) e
+        WHERE b.id = e.seat_block_id
+    )
+    SELECT count(*) FROM ended
+"""
+
+
+@router.post("/expire")
+def expire_holds(body: ExpireIn) -> dict[str, int]:
+    """Release every hold whose time ended. Safe to repeat."""
+    # Outside local a caller must not be able to end holds early by sending a later time.
+    now = body.now if body.now and get_settings().app_env == "local" else datetime.now(timezone.utc)
+    with connect() as conn:
+        with conn.transaction():
+            released = conn.execute(EXPIRE, {"now": now, "keep": body.keep_hold_ids}).fetchone()[0]
+    return {"released": released}
 
 
 @router.post("/{hold_id}/confirm")

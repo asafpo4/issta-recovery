@@ -1,4 +1,4 @@
-"""The one call trips-service makes to suppliers-sim while it serves a request: block a flight's seats."""
+"""The calls trips-service makes to suppliers-sim: block a flight's seats, and release the expired holds."""
 
 from datetime import datetime
 from functools import lru_cache
@@ -45,3 +45,18 @@ def cancel_block(client: httpx2.Client, flight_number: str, direction: str, sche
         answer = None
     if answer not in BLOCK_ANSWERS:
         raise BlockCancelError("an answer we do not understand")
+
+
+class ExpireError(Exception):
+    """suppliers-sim did not release the expired holds. The message never has a URL or an answer body."""
+
+
+def expire_holds(client: httpx2.Client, now: datetime, keep_hold_ids: list[int]) -> None:
+    """Release the holds that ended by now, except keep_hold_ids. Safe to repeat. Raises ExpireError."""
+    body = {"now": now.isoformat().replace("+00:00", "Z"), "keep_hold_ids": keep_hold_ids}
+    try:
+        response = client.post("/seat-holds/expire", json=body)
+    except httpx2.HTTPError as exc:
+        raise ExpireError(f"no answer ({type(exc).__name__})") from None
+    if response.status_code != 200:
+        raise ExpireError(f"status {response.status_code}")

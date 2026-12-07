@@ -183,7 +183,8 @@ REOPEN_INFORMED = """
     SET status = CASE WHEN %(departed)s::boolean OR EXISTS (
                      SELECT 1 FROM case_ o
                      WHERE o.booking_id = c.booking_id AND o.id <> c.id AND o.status <> 'INFORMED')
-                 THEN 'CONTACT' ELSE 'OPEN' END
+                 THEN 'CONTACT' ELSE 'OPEN' END,
+        opened_at = now()
     WHERE c.disruption_id = %(disruption_id)s AND c.status = 'INFORMED'
     RETURNING c.id, c.status
 """

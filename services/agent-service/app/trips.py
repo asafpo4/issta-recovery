@@ -90,6 +90,50 @@ def get_trips_client(settings: Settings) -> httpx2.Client:
     )
 
 
+class PlanAnswer(BaseModel):
+    """The answer of GET .../plan."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    plan: dict | None
+    open_case_ids: list[int]
+
+
+class StoredPlan(BaseModel):
+    """The answer of PUT .../plan."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    plan: dict
+
+
+def _plan_call(
+    client: httpx2.Client, method: str, key: str, disruption_id: int, request_id: str, body: dict | None,
+    answer: type[BaseModel],
+):
+    headers = {"X-Internal-Key": key, "X-Request-ID": request_id}
+    try:
+        response = client.request(method, f"/internal/disruptions/{disruption_id}/plan", json=body, headers=headers)
+    except httpx2.HTTPError as exc:
+        raise TripsError(f"trips-service did not answer ({type(exc).__name__})") from None
+    if response.status_code != 200:
+        raise TripsError(f"trips-service answered status {response.status_code}")
+    try:
+        return answer.model_validate_json(response.content)
+    except ValidationError as exc:
+        raise TripsError("trips-service answer is not valid: " + _paths(exc)) from None
+
+
+def get_plan(client: httpx2.Client, key: str, disruption_id: int, request_id: str) -> PlanAnswer:
+    """The saved plan of a disruption and the ids of its cases that are still OPEN. Raises TripsError."""
+    return _plan_call(client, "GET", key, disruption_id, request_id, None, PlanAnswer)
+
+
+def save_plan(client: httpx2.Client, key: str, disruption_id: int, plan: dict, request_id: str) -> dict:
+    """Save the plan. Returns the plan trips-service keeps (an earlier one wins). Raises TripsError."""
+    return _plan_call(client, "PUT", key, disruption_id, request_id, {"plan": plan}, StoredPlan).plan
+
+
 def post_offers(
     client: httpx2.Client, key: str, case_id: int, offers: list[Offer], request_id: str, explanation: str | None = None
 ) -> TripsAnswer:

@@ -50,6 +50,9 @@ CREATE TABLE IF NOT EXISTS disruption (
 -- Step 9.3a: a new disruption type stores its time (the new departure time of a delay or an early departure).
 ALTER TABLE disruption ADD COLUMN IF NOT EXISTS new_time timestamptz;
 
+-- Step 10.2: the allocation plan of the job, saved by agent-service before its first hold. The first write wins.
+ALTER TABLE disruption ADD COLUMN IF NOT EXISTS plan jsonb;
+
 -- One case per booking per disruption. token is the one-case link, with its expiry.
 CREATE TABLE IF NOT EXISTS case_ (
     id               bigserial PRIMARY KEY,
@@ -63,6 +66,13 @@ CREATE TABLE IF NOT EXISTS case_ (
     chosen_at        timestamptz,
     UNIQUE (booking_id, disruption_id)
 );
+
+-- Step 10.1: when the case became OPEN, for the 10 minute rule. Cases made before this step get the time
+-- of the migration, so they also get 10 minutes.
+ALTER TABLE case_ ADD COLUMN IF NOT EXISTS opened_at timestamptz NOT NULL DEFAULT now();
+
+-- Step 10.3: how many times the TIMER retried a CHOSEN case that did not finish (the traveler's clicks do not count).
+ALTER TABLE case_ ADD COLUMN IF NOT EXISTS choice_attempts integer NOT NULL DEFAULT 0;
 
 -- Step 7.6: the rights text of the case (written by agent-service). IF NOT EXISTS: safe on a database that
 -- already has the table, and when this file runs again.

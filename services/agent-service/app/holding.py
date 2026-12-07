@@ -15,7 +15,7 @@ constraint in suppliers-sim keeps the seats safe, so a fallback hold may take se
 planned: that case then falls back too.
 
 A SupplierError (from the hold function) is not caught: the job fails and the queue delivers it again.
-Holds already made stay held (nothing is released here). Not here: saving the plan (PR 10), offers (4.8).
+Holds already made stay held (nothing is released here). Not here: saving the plan (job_graph.py), offers (4.8).
 """
 
 from collections.abc import Callable
@@ -100,10 +100,11 @@ def _hold_one_slot(
         if key in already_held or key == other:
             continue
         expires_at = hold_expiry(now, candidate.block.scheduled_time, new_time)
-        if new_time is not None and expires_at <= now:
-            continue  # the delayed flight leaves within the hour: no hold could still be valid
+        if expires_at <= now:
+            continue  # too close to departure (or to the delayed flight, or a late retry): the hold would be over
         answer = hold(str(case.case_id), candidate.block, case.passenger_count, expires_at)
-        if answer is not None:  # None is a 409: try the next candidate
+        # None is a 409 or a released hold; an old hold of a retry may also be over: try the next candidate.
+        if answer is not None and answer.expires_at > now:
             return HeldOption(candidate=candidate, hold_id=answer.id, expires_at=answer.expires_at)
     return None  # the list is over: this option is missing
 

@@ -5,6 +5,9 @@ offer tokens (they are secrets), so it must never be reachable from outside: und
 listens on 127.0.0.1 only (scripts/dev.sh passes --host 127.0.0.1), and this file refuses everything else.
 (The 127.0.0.1 rule in config.py only checks the OUTGOING addresses, so it is not what protects this page.)
 
+The timer buttons (POST /demo/timers, step 10.5) run the choice retries and the timers at now, +11 minutes or +25
+hours. They affect every case: the demo is one local database.
+
 The cancel acts like the airline: it asks suppliers-sim to cancel the flight, and suppliers-sim then sends
 the CNL webhook back to this service. Nothing is cancelled by writing to our own tables here.
 """
@@ -21,10 +24,12 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from app.agent import get_agent_client
 from app.config import get_settings
 from app.internal import get_now
 from app.messages import format_money, format_nis, format_time, route_text
 from app.pages import PAGE_HEADERS, TOKEN_SHAPE, Page, parse_id_field, read_form, render_page
+from app.timers import retry_choices, run_timers
 from app.webhooks import get_db
 
 log = logging.getLogger(__name__)
@@ -39,6 +44,8 @@ MAX_ROWS = 200
 # The delay buttons, in minutes (negative = earlier). No other number is accepted from the form.
 TIME_CHANGES = {180: "Delay 3h", 360: "Delay 6h", 540: "Delay 9h", -360: "Advance 6h"}
 TRIPS_ANSWERS = {"accepted", "duplicate", "ignored"}  # what suppliers-sim reports in "trips_answer"
+# The timer buttons: minutes the clock is moved (0 = now). No other number is accepted from the form.
+TIMER_SHIFTS = {0: "Run timers now", 11: "Run timers as 11 minutes later", 1500: "Run timers as 25 hours later"}
 
 NOT_HERE = Page(404, "message.html", {"title": "Page not found", "text": "There is nothing here."})
 FORBIDDEN = Page(403, "message.html", {"title": "Refused", "text": "This request came from another site."})
@@ -157,7 +164,7 @@ def load_demo(conn: psycopg.Connection, now: datetime) -> dict:
         }
         for case_id, status, booking_id, token, flight_number in case_rows
     ]
-    return {"flights": flights, "cases": cases, "time_changes": TIME_CHANGES}
+    return {"flights": flights, "cases": cases, "time_changes": TIME_CHANGES, "timer_shifts": TIMER_SHIFTS}
 
 
 def _is_local() -> bool:
@@ -233,6 +240,51 @@ def parse_minutes(body: bytes) -> int | None:
     """One of the four allowed values, or None."""
     values = parse_qs(body.decode("utf-8", errors="replace")).get("minutes", [])
     return next((m for m in TIME_CHANGES if values == [str(m)]), None)
+
+
+def run_timers_at(conn, suppliers, agent, key: str, moment: datetime, base_url: str, shift: int) -> Page | None:
+    """The choice retries, then the timers, at `moment`. None = done; a Page = it failed (the message has no detail)."""
+    try:
+        retry_choices(conn, agent, key, moment)
+        run_timers(conn, suppliers, moment, base_url)
+    except Exception as exc:  # the page must answer; only the class name is logged
+        log.warning("demo timers shift=%s result=failed: %s", shift, type(exc).__name__)
+        return FAILED
+    log.info("demo timers shift=%s result=done", shift)
+    return None
+
+
+def parse_shift(body: bytes) -> int | None:
+    """One of the three allowed values, or None."""
+    values = parse_qs(body.decode("utf-8", errors="replace")).get("shift", [])
+    return next((m for m in TIMER_SHIFTS if values == [str(m)]), None)
+
+
+@router.post("/demo/timers")
+async def demo_timers(
+    request: Request,
+    conn: psycopg.Connection = Depends(get_db),
+    now: datetime = Depends(get_now),
+    suppliers: httpx2.Client = Depends(get_demo_client),
+    agent: httpx2.Client = Depends(get_agent_client),
+):
+    """Run the timers as if it were now + the chosen shift. Local only, same-site only, three values only."""
+    if not _is_local():
+        return render_page(NOT_HERE)  # nothing is read, nothing runs
+    site = request.headers.get("sec-fetch-site")
+    if site is not None and site != "same-origin":
+        return render_page(FORBIDDEN)
+    body = await read_form(request)
+    shift = None if body is None else parse_shift(body)
+    if shift is None:
+        return render_page(NOT_HERE)
+    key = get_settings().internal_key.get_secret_value()
+    base_url = get_settings().public_base_url
+    moment = now + timedelta(minutes=shift)
+    refused = await run_in_threadpool(run_timers_at, conn, suppliers, agent, key, moment, base_url, shift)
+    if refused is not None:
+        return render_page(refused)
+    return RedirectResponse("/demo", status_code=303, headers=PAGE_HEADERS)
 
 
 async def _act(request: Request, conn, now: datetime, client: httpx2.Client, *, time_change: bool):

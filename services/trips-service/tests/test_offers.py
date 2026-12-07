@@ -54,14 +54,14 @@ def test_alternatives_and_refund_give_offered_with_a_token(db):
     status, token, token_expires = case_row(db, case_id)
     assert status == "OFFERED"
     assert token and len(token) >= 43  # token_urlsafe(32)
-    assert token_expires == NOW + timedelta(hours=5)  # the latest alternative expiry
+    assert token_expires == NOW + timedelta(days=14)  # the refund lasts 14 days from the start, not the latest hold
     rows = db.execute("SELECT kind, hold_id, expires_at FROM offer WHERE case_id = %s ORDER BY id", (case_id,)).fetchall()
     assert [r[0] for r in rows] == ["ALTERNATIVE", "ALTERNATIVE", "REFUND"]
     assert [r[1] for r in rows] == ["12", "13", None]  # hold_id is stored as text
     assert rows[2][2] == token_expires  # the refund expires with the token
 
 
-def test_refund_only_gives_contact_with_a_token_for_24_hours(db):
+def test_refund_only_gives_contact_with_a_token_for_14_days(db):
     case_id = add_case(db)
 
     result = store_offers(db, case_id, [refund()], NOW, BASE)
@@ -69,7 +69,7 @@ def test_refund_only_gives_contact_with_a_token_for_24_hours(db):
     assert result.case_status == "CONTACT"
     status, token, token_expires = case_row(db, case_id)
     assert status == "CONTACT" and token is not None
-    assert token_expires == NOW + timedelta(hours=24)
+    assert token_expires == NOW + timedelta(days=14)
     kind, flight_id, expires_at = db.execute("SELECT kind, flight_id, expires_at FROM offer WHERE case_id = %s", (case_id,)).fetchone()
     assert (kind, flight_id, expires_at) == ("REFUND", None, token_expires)
 

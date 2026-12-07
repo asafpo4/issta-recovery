@@ -26,7 +26,7 @@ from app.rules.amounts import AmountsTable
 from app.rules.distances import DistanceTable
 from app.tracing import NULL_TRACER, Tracer
 
-RECURSION_LIMIT = 40  # the longest job path is about 14 node visits; the bound is explicit, not LangGraph's default
+RECURSION_LIMIT = 40  # the longest job path is about 16 node visits; the bound is explicit, not LangGraph's default
 
 
 def make_handler(

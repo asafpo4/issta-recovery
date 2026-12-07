@@ -10,7 +10,9 @@
 <h1>Your flight was cancelled</h1>
 {% endif %}
 {% if alternatives %}
+{% if alternatives|selectattr('held')|list %}
 <p>We are holding these alternatives for you.</p>
+{% endif %}
 {% for a in alternatives %}
 <div class="offer">
   <h2>Option {{ loop.index }}</h2>
@@ -48,4 +50,5 @@
 {% if explanation %}
 <div class="rights">{{ explanation }}</div>
 {% endif %}
+{% if demo_back %}<p><a href="/demo">Back to the demo page</a></p>{% endif %}
 {% endblock %}

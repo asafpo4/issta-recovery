@@ -124,6 +124,75 @@ def notification_text(
     return "\n".join(lines)
 
 
+def expired_text(refund_amount: Decimal | None, compensation: Decimal | None, link: str | None) -> str:
+    """The contact email when the held alternatives of a cancelled flight expired."""
+    lines = ["Your flight was cancelled.", f"The replacement flights are no longer held. {CONTACT}"]
+    if refund_amount is not None:
+        lines.append(
+            f"Refund: {format_nis(refund_amount)}. Compensation with the refund: {format_money(compensation)}."
+        )
+        lines.append(f"You can still choose the refund here: {link}")
+    return "\n".join(lines)
+
+
+def expired_delay_text(
+    flight_number: str, direction: str, airport_code: str, new_time: datetime, link: str | None
+) -> str:
+    """The email when the held alternatives of a delayed flight expired. The traveler need not act."""
+    lines = [
+        *delayed_header(flight_number, direction, airport_code, new_time),
+        "The replacement flights are no longer held.",
+        f"You do not need to do anything: your flight departs at {format_time(new_time)} (Israel time).",
+    ]
+    if link:
+        lines.append(f"If you prefer a refund, you can choose it until then: {link}")
+    return "\n".join(lines)
+
+
+CHOICE_FAILED = "We could not complete your choice of a replacement flight."
+
+
+def failed_choice_text(refund_amount: Decimal | None, compensation: Decimal | None, link: str | None) -> str:
+    """The contact email when a choice failed (a cancelled flight, or a delayed one that already left)."""
+    lines = [f"{CHOICE_FAILED} {CONTACT}"]
+    if link:
+        lines.append(
+            f"Refund: {format_nis(refund_amount)}. Compensation with the refund: {format_money(compensation)}."
+        )
+        lines.append(f"You can still choose the refund here: {link}")
+    return "\n".join(lines)
+
+
+def failed_delay_choice_text(
+    flight_number: str, direction: str, airport_code: str, new_time: datetime, link: str | None
+) -> str:
+    """The email when a choice of a delayed traveler failed: the flight is kept, nothing is needed."""
+    lines = [
+        *delayed_header(flight_number, direction, airport_code, new_time),
+        CHOICE_FAILED,
+        f"You keep your flight and do not need to do anything: it departs at {format_time(new_time)} (Israel time).",
+    ]
+    if link:
+        lines.append(f"If you prefer a refund, you can choose it until then: {link}")
+    return "\n".join(lines)
+
+
+def delay_no_answer_text(
+    flight_number: str, direction: str, airport_code: str, new_time: datetime, departed: bool
+) -> str:
+    """The email of a delayed flight whose offers did not arrive in 10 minutes. No action is needed to keep the
+    flight; for a refund the traveler contacts a representative (there is no link: no offers were stored)."""
+    lines = [*delayed_header(flight_number, direction, airport_code, new_time), DELAY_5H_RIGHTS[0]]
+    if not departed:
+        lines.append("We could not prepare replacement flights for you.")
+        lines.append(
+            f"You do not need to do anything: your flight departs at {format_time(new_time)} (Israel time)."
+        )
+        lines.append("Under section 7(b), for a delay of 5 hours or more you may also choose a refund.")
+        lines.append("For a refund, please contact an Issta representative.")
+    return "\n".join(lines)
+
+
 def conflict_text(flight_number: str, direction: str, airport_code: str, scheduled_time: datetime) -> str:
     """The notification when the feed disagrees on whether the flight is cancelled: no offers, no amounts."""
     return (

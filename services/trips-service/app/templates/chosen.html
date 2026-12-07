@@ -21,6 +21,7 @@
 </div>
 {% if done %}<p>{% if delayed %}Your refund is recorded.{% else %}Your booking is cancelled.{% endif %}</p>{% endif %}
 {% endif %}
+{% if demo_back %}<p><a href="/demo">Back to the demo page</a></p>{% endif %}
 {% if not done and chosen %}
 <p class="muted">Press the button to try again. It is safe to press it more than once.</p>
 <form method="post" action="/offers/{{ token }}/choose">

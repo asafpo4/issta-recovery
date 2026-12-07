@@ -244,7 +244,7 @@ def test_a_contact_case_with_an_expired_token_is_410(api, db):
     check_error_page(choose(api, case.token, case.offer_ids[0]), 410, case.token, "has expired")
 
 
-def test_an_alternative_whose_hold_ended_is_410_but_the_refund_is_allowed(api, db, database_url, test_schema):
+def test_an_alternative_whose_hold_ended_is_409_but_the_refund_is_allowed(api, db, database_url, test_schema):
     case = add_offered_case(
         db,
         alternatives=(alt("6H900", expires=NOW), alt("6H901", expires=NOW + timedelta(hours=3))),
@@ -252,7 +252,7 @@ def test_an_alternative_whose_hold_ended_is_410_but_the_refund_is_allowed(api, d
         token_expires_at=NOW + timedelta(hours=3),
     )
     before = snapshot(database_url, test_schema)
-    check_error_page(choose(api, case.token, case.offer_ids[0]), 410, case.token, "This hold ended")
+    check_error_page(choose(api, case.token, case.offer_ids[0]), 409, case.token, "This hold ended")
     assert snapshot(database_url, test_schema) == before
 
     assert choose(api, case.token, case.offer_ids[1]).status_code == 303  # the other alternative still holds

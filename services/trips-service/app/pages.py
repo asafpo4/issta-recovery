@@ -77,7 +77,7 @@ ALREADY_CHOSE_OTHER = Page(
     409, "message.html", {"title": "Choice already made", "text": "You already chose another option."}
 )
 HOLD_ENDED = Page(
-    410, "message.html", {"title": "Hold ended", "text": "This hold ended. Please choose another option."}
+    409, "message.html", {"title": "Hold ended", "text": "This hold ended. Please choose another option."}
 )
 
 
@@ -119,6 +119,10 @@ def build_page(conn: psycopg.Connection, token: str, now: datetime) -> Page:
         return NOT_FOUND
     case_status, token_expires_at, chosen_offer_id, booking_status = rows[0][:4]
     offers = [_offer_view(row, now) for row in rows if row[4] is not None]
+    if case_status == "CONTACT":
+        # The case gave up on its alternatives, whatever their hold time says. Only the refund is left.
+        for offer in offers:
+            offer["held"] = False
     delayed = rows[0][14] == DELAY_5H
 
     # 2. A finished choice is always shown, even after the token expired or the booking changed.
@@ -149,7 +153,9 @@ def build_page(conn: psycopg.Connection, token: str, now: datetime) -> Page:
 
 
 def render_page(page: Page) -> HTMLResponse:
-    html = ENV.get_template(page.template).render(**page.context)
+    # demo_back: the traveler pages link back to the demo page, under local only (step 10.5). Outside local it is False.
+    context = {**page.context, "demo_back": get_settings().app_env == "local"}
+    html = ENV.get_template(page.template).render(**context)
     return HTMLResponse(html, status_code=page.status, headers=PAGE_HEADERS)
 
 
@@ -216,7 +222,7 @@ def _choose(conn: psycopg.Connection, token: str, offer_id: int, now: datetime) 
     if offer is None:
         return NOT_FOUND
     kind, offer_expires_at = offer
-    if kind == "ALTERNATIVE" and offer_expires_at <= now:
+    if kind == "ALTERNATIVE" and (status == "CONTACT" or offer_expires_at <= now):
         return HOLD_ENDED
 
     conn.execute(
@@ -251,8 +257,8 @@ def choose_and_finish(
     result = choose_offer(conn, token, offer_id, now)
     if isinstance(result, Page):
         return result
-    # Every outcome is the same answer: the page shows whether the case is DONE or still CHOSEN.
-    finish_choice(conn, agent, key, result)
+    # Every outcome is the same answer: the page shows DONE, still CHOSEN, or the offers left after a failed choice.
+    finish_choice(conn, agent, key, result, now)
     return None
 
 

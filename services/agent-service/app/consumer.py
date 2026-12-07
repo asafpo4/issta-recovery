@@ -2,8 +2,8 @@
 
 It runs as a thread inside the agent-service process (started in main.py's lifespan).
 A message is deleted ONLY after the handler has returned. A message that is not valid, or whose
-handler raises, stays on the queue and comes back after the visibility timeout. Later (PR 10) the
-queue moves it to the dead-letter queue after 3 receives.
+handler raises, stays on the queue and comes back after the visibility timeout. After 3 receives
+the queue moves it to the dead-letter queue (queue.py sets that up locally).
 
 The log has ids, counts and error class names. Never names, emails, the queue URL, the message
 body, a flight number, or the text of an exception (a boto exception can carry the queue URL).
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 WAIT_SECONDS = 5  # the long poll. stop() waits at most this long, so keep it short
 # How long a received message is hidden from other receivers. If the handler takes longer,
 # the message comes back and is handled twice (the idempotency key covers that, built later).
-# 120 s since PR 7 (the explanation calls). REVISIT: PR 10 (DLQ after 3 receives).
+# 120 s since PR 7 (the explanation calls). The dead-letter queue (PR 10.4) moves a job after 3 receives.
 VISIBILITY_TIMEOUT_SECONDS = 120  # a job with the model path (allocation + explanations) can take about 87 s
 RETRY_DELAY_SECONDS = 10  # the pause after a queue error
 

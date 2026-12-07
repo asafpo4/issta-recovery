@@ -91,7 +91,7 @@ flowchart LR
 | Feed down, or a flight missing | Retry next run; missing never means cancelled |
 | Bedrock fails twice, bad allocation | By rank, larger booking first, then number |
 | Bad AI text (after one retry), RAGFlow down | Fixed template with law sections |
-| Hold conflict | Next candidate, plan updated; if none: refund plus contact email |
+| Hold conflict | Next candidate; if none: refund plus contact email |
 | `OPEN` over 10 min | Contact email; late offers ignored |
 | 3 failed tries | Job to DLQ; choice: contact email; email: log |
 

@@ -8,7 +8,8 @@ LangGraph in four lines (this is all we use of it):
   - EDGE: "after node A run node B".  CONDITIONAL EDGE: a small function looks at the state and returns the
     name of the next node. We use it exactly where the old handler returned early.
   - compile() turns the description into a runnable object. It is done ONCE; invoke(state) runs one job.
-We use no checkpointer, so nothing is saved between runs: saving the plan is PR 10.
+We use no checkpointer. What a retry needs is saved in trips-service instead: load_plan reads the plan and the
+cases that are still OPEN, save_plan stores a new plan before the first hold (app/saved_plan.py).
 
 Why a graph at all: the steps are the same as before, but now each one is a named node, so the flow can be
 drawn, tested by its edges, and traced step by step (6.5, Langfuse: one span per node, see app/tracing.py).
@@ -25,6 +26,7 @@ The log has ids, counts and the allocation source and reason code. Never the key
 prompt, the model's answer or a flight number.
 """
 
+import json
 import logging
 import time
 from collections import Counter
@@ -37,6 +39,7 @@ from typing import Literal, TypedDict
 
 import httpx2
 from langgraph.graph import END, START, StateGraph
+from pydantic import ValidationError
 
 from app.allocation import allocate, build_problem
 from app.allocation_choice import AllocationChoice, choose_allocation
@@ -55,9 +58,10 @@ from app.rules.cancellation import CancellationAmounts, cancellation_amounts
 from app.rules.delay import delay_amounts
 from app.rules.distances import DistanceTable, UnknownAirport
 from app.rules.tiers import distance_tier
+from app.saved_plan import SavedPlan
 from app.suppliers import SeatBlock, hold_seats
 from app.tracing import NULL_TRACER, Tracer
-from app.trips import AlternativePayload, Offer, RefundPayload, post_offers
+from app.trips import AlternativePayload, Offer, RefundPayload, TripsError, get_plan, post_offers, save_plan
 
 logger = logging.getLogger(__name__)
 
@@ -130,10 +134,12 @@ class JobState(TypedDict, total=False):
 
     Input (written by handle()):  job, now
     split_cases:                  contact_cases, open_cases
+    load_plan:                    open_cases (only those still OPEN); with a saved plan also choice, ranked
     compute_amounts:              amounts_known, amounts
     search_blocks:                blocks
     rank:                         ranked
     choose:                       choice
+    save_plan:                    choice, ranked (those of the stored plan)
     hold:                         held
     plan_explanations:            case_situation, situations, passages, rag_source, texts, pending, drafts,
                                   attempt, calls, model_stopped, started_at, llm_errors, accepted, rejected,
@@ -216,6 +222,38 @@ def build_graph(deps: JobGraphDeps):
         for case in state["contact_cases"]:
             post(state["job"], case, [])
         return {}
+
+    def parse_plan(plan: dict) -> SavedPlan:
+        # A plan we cannot read fails the job like a failed call: planning again would waste the first holds.
+        try:
+            return SavedPlan.model_validate_json(json.dumps(plan))
+        except ValidationError:
+            raise TripsError("the saved plan is not valid") from None
+
+    def from_plan(saved: SavedPlan, cases: list[CaseInfo]) -> JobState:
+        choice, ranked = saved.for_cases({c.case_id for c in cases})
+        return {"choice": choice, "ranked": ranked}
+
+    def load_plan(state: JobState) -> JobState:
+        # The job message has the statuses of the moment of the disruption. On a retry a case may already have
+        # its offers, or be closed by the 10 minute rule: no hold and no post for it.
+        job = state["job"]
+        answer = get_plan(deps.trips_client, deps.internal_key, job.disruption_id, f"d{job.disruption_id}-plan")
+        still_open = set(answer.open_case_ids)
+        cases = [c for c in state["open_cases"] if c.case_id in still_open]
+        if answer.plan is None or not cases:
+            return {"open_cases": cases}
+        logger.info("plan reused: disruption %s, %s open cases", job.disruption_id, len(cases))
+        return {"open_cases": cases, **from_plan(parse_plan(answer.plan), cases)}
+
+    def save_plan_node(state: JobState) -> JobState:
+        # Before the first hold. If this fails the job fails here, and nothing is held.
+        job, choice = state["job"], state["choice"]
+        plan = SavedPlan(allocation=choice.allocation, source=choice.source, reason=choice.reason,
+                         ranked=state["ranked"])
+        stored = save_plan(deps.trips_client, deps.internal_key, job.disruption_id, plan.model_dump(mode="json"),
+                           f"d{job.disruption_id}-plan")
+        return from_plan(parse_plan(stored), state["open_cases"])
 
     def compute_amounts(state: JobState) -> JobState:
         # The refund and compensation amounts need the distance tier. If the airport or the year is unknown the
@@ -430,9 +468,14 @@ def build_graph(deps: JobGraphDeps):
         # Where the old handler did "if not open_cases: return": with no OPEN case there is nothing to plan.
         return "has_open" if state["open_cases"] else "none"
 
+    def after_load(state: JobState) -> str:
+        return "has_open" if state["open_cases"] else "none"
+
     def after_amounts(state: JobState) -> str:
         # Where the old handler did "except (UnknownAirport, AmountsNotFound): ...; return".
-        return "known" if state["amounts_known"] else "unknown"
+        if not state["amounts_known"]:
+            return "unknown"
+        return "saved" if "choice" in state else "known"  # a saved plan: no search, no ranking, no model
 
     # ---------------------------------------------------------------- wiring
     graph = StateGraph(JobState)
@@ -443,11 +486,13 @@ def build_graph(deps: JobGraphDeps):
 
     add("split_cases", split_cases)
     add("post_contact", post_contact)
+    add("load_plan", load_plan)
     add("compute_amounts", compute_amounts)
     add("post_no_offers", post_no_offers)
     add("search_blocks", search_blocks)
     add("rank", rank)
     add("choose", choose)
+    add("save_plan", save_plan_node)
     add("hold", hold)
     add("plan_explanations", plan_explanations)  # these four never raise: see guarded()
     add("explain", guarded(explain, lambda s: {"attempt": s["attempt"] + 1, "model_stopped": True, "drafts": {},
@@ -460,12 +505,15 @@ def build_graph(deps: JobGraphDeps):
     graph.add_edge(START, "split_cases")
     graph.add_edge("split_cases", "post_contact")
     # add_conditional_edges(from, router, {router answer: next node})
-    graph.add_conditional_edges("post_contact", after_contact, {"has_open": "compute_amounts", "none": END})
-    graph.add_conditional_edges("compute_amounts", after_amounts, {"known": "search_blocks", "unknown": "post_no_offers"})
+    graph.add_conditional_edges("post_contact", after_contact, {"has_open": "load_plan", "none": END})
+    graph.add_conditional_edges("load_plan", after_load, {"has_open": "compute_amounts", "none": END})
+    graph.add_conditional_edges("compute_amounts", after_amounts, 
+                                {"known": "search_blocks", "saved": "hold", "unknown": "post_no_offers"})
     graph.add_edge("post_no_offers", END)
     graph.add_edge("search_blocks", "rank")
     graph.add_edge("rank", "choose")
-    graph.add_edge("choose", "hold")
+    graph.add_edge("choose", "save_plan")
+    graph.add_edge("save_plan", "hold")
     graph.add_edge("hold", "plan_explanations")
     graph.add_conditional_edges("plan_explanations", after_plan,
                                 {"has_model_work": "explain", "template_only": "finalize_explanations"})

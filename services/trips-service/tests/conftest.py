@@ -34,6 +34,8 @@ def required_settings_env(monkeypatch):
     monkeypatch.setenv("PUBLIC_BASE_URL", "http://127.0.0.1:8000")
     # Where agent-service runs: port 9 is closed on this machine, so a test can never reach a real agent.
     monkeypatch.setenv("AGENT_URL", "http://127.0.0.1:9")
+    # No timer thread in tests: it would run against the real schema. The tests call run_timers themselves.
+    monkeypatch.setenv("TIMER_INTERVAL_SECONDS", "0")
     # get_settings() is cached. Clear it before and after each test, so no test sees the settings of another.
     get_settings.cache_clear()
     yield
