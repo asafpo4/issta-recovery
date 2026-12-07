@@ -52,7 +52,7 @@ Flights that already left are not shown: a traveler abroad is handled in M2.</p>
   <tr class="case">
     <td class="case-id">{{ c.id }}</td>
     <td>{{ c.status }}</td>
-    <td>{{ c.booking_id }}</td>
+    <td>{{ c.booking_id }}{% for line in c.hotel %}<br><small>{{ line }}</small>{% endfor %}</td>
     <td>{{ c.flight_number }}</td>
     <td>{% for o in c.offers %}{{ o }}<br>{% endfor %}</td>
     <td>{% for n in c.notifications %}<pre>{{ n }}</pre>{% endfor %}</td>

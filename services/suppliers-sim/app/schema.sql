@@ -39,3 +39,15 @@ CREATE TABLE IF NOT EXISTS seat_hold (
     expires_at    timestamptz NOT NULL,
     UNIQUE (case_id, seat_block_id)
 );
+
+-- One hotel reservation per booking. original_* never change, so "before and after" can be shown.
+CREATE TABLE IF NOT EXISTS hotel_reservation (
+    booking_id         bigint  PRIMARY KEY,
+    original_check_in  date    NOT NULL,
+    original_check_out date    NOT NULL,
+    check_in           date    NOT NULL,
+    check_out          date    NOT NULL,
+    late_arrival       boolean NOT NULL DEFAULT false,
+    status             text    NOT NULL DEFAULT 'BOOKED' CHECK (status IN ('BOOKED', 'CANCELLED')),
+    CHECK (check_out > check_in)
+);

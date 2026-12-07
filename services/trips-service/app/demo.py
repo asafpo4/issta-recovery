@@ -14,7 +14,7 @@ the CNL webhook back to this service. Nothing is cancelled by writing to our own
 
 import logging
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from urllib.parse import parse_qs
 
@@ -84,6 +84,10 @@ OFFERS_QUERY = """
     ORDER BY o.id
 """
 NOTIFICATIONS_QUERY = "SELECT case_id, body FROM notification WHERE case_id = ANY(%s) ORDER BY id"
+STAYS_QUERY = """
+    SELECT booking_id, check_in, check_out, nightly_price, free_cancel_until
+    FROM hotel_stay WHERE booking_id = ANY(%s)
+"""
 
 
 @lru_cache
@@ -136,6 +140,44 @@ def list_flights(conn: psycopg.Connection, now: datetime) -> list[dict]:
     ]
 
 
+def _dates(check_in, check_out) -> str:
+    return f"{check_in:%d-%m} to {check_out:%d-%m}"
+
+
+def _stay_text(check_in, check_out, nightly, free_until) -> str:
+    policy = "free cancellation" if free_until >= check_in else "non-refundable"
+    return f"{_dates(check_in, check_out)}, {format_nis(nightly)} a night, {policy}"
+
+
+def reservation_texts(client: httpx2.Client, booking_ids: list[int]) -> dict[int, list[str]] | None:
+    """booking id -> what suppliers-sim has now. None when it cannot be asked: the page still works."""
+    try:
+        response = client.get("/hotel-reservations", params={"booking_id": booking_ids})
+        if response.status_code != 200:
+            return None
+        return {
+            r["booking_id"]: [
+                f"Booked as {_dates(date.fromisoformat(r['original_check_in']), date.fromisoformat(r['original_check_out']))}",
+                f"Now {r['status']} {_dates(date.fromisoformat(r['check_in']), date.fromisoformat(r['check_out']))}"
+                + (", late arrival" if r["late_arrival"] else ""),
+            ]
+            for r in response.json()
+        }
+    except (httpx2.HTTPError, ValueError, KeyError, TypeError):
+        return None
+
+
+def add_reservations(cases: list[dict], client: httpx2.Client) -> None:
+    """Runs after the database read: no transaction is open during the call."""
+    booking_ids = sorted({case["booking_id"] for case in cases if case["has_stay"]})
+    if not booking_ids:
+        return
+    found = reservation_texts(client, booking_ids)
+    for case in cases:
+        if case["has_stay"]:
+            case["hotel"] += ["Reservation not available"] if found is None else found.get(case["booking_id"], [])
+
+
 def load_demo(conn: psycopg.Connection, now: datetime) -> dict:
     """Everything the page shows, read in ONE short read-only transaction (the connection must be idle)."""
     conn.read_only = True
@@ -149,6 +191,10 @@ def load_demo(conn: psycopg.Connection, now: datetime) -> dict:
         notifications: dict[int, list[str]] = {}
         for case_id, body in conn.execute(NOTIFICATIONS_QUERY, (ids,)).fetchall():
             notifications.setdefault(case_id, []).append(body)
+        stays = {
+            booking_id: _stay_text(*rest)
+            for booking_id, *rest in conn.execute(STAYS_QUERY, ([row[2] for row in case_rows],)).fetchall()
+        }
     finally:
         conn.rollback()  # ends the read; nothing was written
     base_url = get_settings().public_base_url
@@ -161,6 +207,8 @@ def load_demo(conn: psycopg.Connection, now: datetime) -> dict:
             "offers": offers.get(case_id, []),
             "notifications": notifications.get(case_id, []),
             "link": _link(token, base_url),
+            "has_stay": booking_id in stays,
+            "hotel": [f"Stay {stays[booking_id]}"] if booking_id in stays else ["flight only"],
         }
         for case_id, status, booking_id, token, flight_number in case_rows
     ]
@@ -172,10 +220,16 @@ def _is_local() -> bool:
 
 
 @router.get("/demo", response_class=HTMLResponse)
-def demo_page(conn: psycopg.Connection = Depends(get_db), now: datetime = Depends(get_now)):
+def demo_page(
+    conn: psycopg.Connection = Depends(get_db),
+    now: datetime = Depends(get_now),
+    client: httpx2.Client = Depends(get_demo_client),
+):
     if not _is_local():
         return render_page(NOT_HERE)
-    return render_page(Page(200, "demo.html", load_demo(conn, now)))
+    context = load_demo(conn, now)
+    add_reservations(context["cases"], client)
+    return render_page(Page(200, "demo.html", context))
 
 
 class CancelFailed(Exception):
