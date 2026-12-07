@@ -45,3 +45,18 @@ jobs:
         run: uv sync --locked
       - name: Run tests
         run: uv run pytest
+
+  # The flight watcher: standard library only, so no Postgres service and no matrix entry.
+  test-flight-watcher:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: lambdas/flight-watcher
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Run tests
+        run: uv run pytest

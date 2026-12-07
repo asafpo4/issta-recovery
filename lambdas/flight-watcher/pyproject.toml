@@ -1,0 +1,21 @@
+[project]
+name = "flight-watcher"
+version = "0.1.0"
+description = "Issta Trip Rescue: reads the Israir feed and posts its rows to trips-service (standard library only)"
+requires-python = ">=3.12"
+# No runtime dependencies: the Lambda uses only the Python standard library.
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest",
+]
+
+[tool.uv]
+# This is a script, not a library: do not build or install the project itself.
+package = false
+
+[tool.pytest.ini_options]
+# Lets the tests import handler.py from this folder.
+pythonpath = ["."]
+testpaths = ["tests"]
