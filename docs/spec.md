@@ -15,7 +15,7 @@ When an Issta flight is disrupted, an AI agent prepares a repaired trip (flight,
 
 About 1,000 travelers, **seeded** at each start (add-only) on **real** flights, so real cancellations hit them.
 
-**Assumptions** (these cases are not handled): (1) A flight is disrupted once, except: a worse report replaces a delay under 5h; after a 5h+ delay or early departure, a cancellation adds a contact message. (2) Only direct international Israir flights to or from Ben Gurion (domestic Eilat flights follow separate regulations). (3) Flight duration is fixed: arrival delay equals departure delay. (4) All times are Israel time. (5) No strikes, and no refusals for religious, medical or security reasons. (6) Disruptions are handled in arrival order. (7) "Extraordinary circumstances" never apply. (8) The feed's scheduled time of a flight never changes. (9) Amounts are known only for 2026 and listed airports.
+**Assumptions** (these cases are not handled): (1) A flight is disrupted once, except: a worse report replaces a delay under 5h; after a delay of 5h+ (8h+ too) or early departure, a cancellation adds a contact message. (2) Only direct international Israir flights to or from Ben Gurion (domestic Eilat flights follow separate regulations). (3) Flight duration is fixed: arrival delay equals departure delay. (4) All times are Israel time. (5) No strikes, and no refusals for religious, medical or security reasons. (6) Disruptions are handled in arrival order. (7) "Extraordinary circumstances" never apply. (8) The feed's scheduled time of a flight never changes. (9) Amounts are known only for 2026 and listed airports.
 
 **Business assumptions** (not law): the 920 / 1,840 / 3,060 NIS ticket price covers the whole ticket; assistance is 100 NIS per traveler; a refunded hotel is paid back, Issta bears the penalty.
 
@@ -28,7 +28,7 @@ flowchart LR
     F["Feed or airline<br/>reports cancel"] --> T["trips-service<br/>opens cases"] -->|SQS| A["agent-service<br/>plans, holds"] --> E["Traveler gets<br/>email link"] --> C["Traveler chooses<br/>in trips-service"] --> D["agent-service<br/>confirms or cancels"]
 ```
 
-**Delay** 2-5h: rights message (food, phone); 5-8h: also alternatives and refund; 8h+: as a cancellation. **Early departure** over 5h: rights message; for a refund or alternative, contact a representative.
+**Delay** 2-5h: rights message (food, phone); 5-8h: also alternatives and refund; 8h+: a cancellation; the delayed flight is offered too. **Early departure** over 5h: rights message; for a refund or alternative, contact us.
 
 - **Refund**: before the trip also cancels the return seat and hotel (to keep it, contact us first); on the return: half the ticket.
 - **Abroad** (outbound has departed): alternatives include extra hotel nights; the message lists what is owed while waiting.

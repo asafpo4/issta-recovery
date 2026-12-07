@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS seat_block (
     CONSTRAINT seat_block_seats_ck CHECK (sold + held <= total)
 );
 
+-- private: the block of a flight delayed 8h or more, kept for its own passengers. The search never shows it,
+-- so a job of another flight cannot take its seats.
+ALTER TABLE seat_block ADD COLUMN IF NOT EXISTS private boolean NOT NULL DEFAULT false;
+
 -- A hold: seats kept on one flight for one case.
 -- UNIQUE (case_id, seat_block_id) is the idempotency key: the same case asking
 -- for the same flight again gets the same hold.

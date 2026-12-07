@@ -18,10 +18,19 @@ from app.rules.cancellation import ISRAEL_TZ, CancellationAmounts
 from app.rules.hotel import HotelOutcome, outcome_for_flight, outcome_for_refund
 
 
+def delayed_hotel_outcome(job: Job, case: CaseInfo) -> HotelOutcome:
+    """The hotel if this booking flies its own flight at the new time (case.hotel must exist). This flight is
+    always offered, so when no night would be left the stay is cancelled and the unused nights are paid back."""
+    outcome = outcome_for_flight(case.hotel, case.leg, job.new_time, job.flight.scheduled_time, job.notice_at)
+    return outcome or outcome_for_refund(case.hotel, case.leg, job.notice_at)
+
+
 def hotel_outcome(job: Job, case: CaseInfo, candidate: RankedCandidate) -> HotelOutcome | None:
     """None for a flight-only booking."""
     if case.hotel is None:
         return None
+    if job.is_delayed_flight(candidate.block):
+        return delayed_hotel_outcome(job, case)
     return outcome_for_flight(
         case.hotel, case.leg, candidate.block.scheduled_time, job.flight.scheduled_time, job.notice_at
     )
@@ -42,17 +51,21 @@ def sort_by_cost(job: Job, case: CaseInfo, candidates: list[RankedCandidate]) ->
     return sorted(candidates, key=lambda candidate: choice_cost(job, case, candidate))
 
 
-def case_facts(job: Job, case: CaseInfo, amounts: CancellationAmounts) -> CaseFacts:
+def case_facts(job: Job, case: CaseInfo, amounts: CancellationAmounts, delayed: bool = False) -> CaseFacts:
     """What this booking costs if it gets no replacement flight.
 
     Cancellation: it takes the refund (the stay is cancelled or, for a return flight, unchanged) and the full
     compensation. Delay: it still has its delayed flight, so only what that new time does to the hotel counts.
+    delayed (a delay of 8h or more whose own flight is offered): that flight's hotel outcome, and still the full
+    compensation.
     """
     stay = case.hotel
     hotel_cost = Decimal(0)
     if stay is not None:
         outcome = None
-        if job.type == "DELAY_5H":
+        if delayed:
+            outcome = delayed_hotel_outcome(job, case)
+        elif job.type == "DELAY_5H":
             outcome = outcome_for_flight(stay, case.leg, job.new_time, job.flight.scheduled_time, job.notice_at)
         if outcome is None:
             outcome = outcome_for_refund(stay, case.leg, job.notice_at)
@@ -65,14 +78,16 @@ def case_facts(job: Job, case: CaseInfo, amounts: CancellationAmounts) -> CaseFa
     )
 
 
-def stake(job: Job, case: CaseInfo, candidates: list[RankedCandidate], amounts: CancellationAmounts) -> Decimal:
+def stake(
+    job: Job, case: CaseInfo, candidates: list[RankedCandidate], amounts: CancellationAmounts, delayed: bool = False
+) -> Decimal:
     """candidates must be sorted by cost."""
     if not candidates:
         return Decimal(0)  # it competes for no flight
     costs = [choice_cost(job, case, candidate) for candidate in candidates]
     dearer = next((cost for cost in costs if cost > costs[0]), None)
     if dearer is None:
-        dearer = case_facts(job, case, amounts).no_flight_cost
+        dearer = case_facts(job, case, amounts, delayed).no_flight_cost
     return dearer - costs[0]
 
 

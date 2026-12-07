@@ -59,6 +59,8 @@ class FakeSuppliers:
             lo, hi = request.url.params["from"], request.url.params["to"]
             wanted = [b for b in self.blocks if lo <= b["scheduled_time"] <= hi]
             return httpx2.Response(200, json=wanted)
+        if request.method == "GET" and request.url.path == "/seat-blocks":  # one block: this fake has none
+            return httpx2.Response(404, json={"detail": SECRET_BODY})
         assert request.method == "POST" and request.url.path == "/seat-holds"
         body = json.loads(request.content)
         self.hold_calls.append(body)

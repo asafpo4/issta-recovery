@@ -83,7 +83,7 @@ class CaseInfo(_Strict):
 class Job(_Strict):
     version: Literal[1]
     type: Literal["CANCELLED", "DELAY_5H"]
-    new_time: UtcDateTime | None = None  # the new departure time of a delayed flight
+    new_time: UtcDateTime | None = None  # the new departure time: DELAY_5H, or CANCELLED for a delay of 8h or more
     disruption_id: int
     flight: Flight
     notice_at: UtcDateTime
@@ -91,9 +91,19 @@ class Job(_Strict):
 
     @model_validator(mode="after")
     def new_time_belongs_to_a_delay(self):
-        if (self.type == "DELAY_5H") != (self.new_time is not None):
-            raise ValueError("new_time is required for DELAY_5H and not allowed otherwise")
+        if self.type == "DELAY_5H" and self.new_time is None:
+            raise ValueError("new_time is required for DELAY_5H")
         return self
+
+    def is_delayed_flight(self, flight) -> bool:
+        """True for the cancelled flight itself at its new time (a delay of 8h or more). flight is anything with a
+        number, a direction and a scheduled time. Always False for DELAY_5H: that traveler keeps the flight."""
+        return (
+            self.type == "CANCELLED"
+            and self.new_time is not None
+            and (flight.flight_number, flight.direction, flight.scheduled_time)
+            == (self.flight.flight_number, self.flight.direction, self.new_time)
+        )
 
 
 class JobParseError(Exception):

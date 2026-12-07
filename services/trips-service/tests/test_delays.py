@@ -17,7 +17,7 @@ from app.config import get_settings
 from app.main import app
 from app.offers import CaseConflict, store_offers
 from app.suppliers import get_suppliers_client
-from app.webhooks import get_db, get_sqs
+from app.webhooks import get_db, get_received_at, get_sqs
 from tests.helpers import add_flight_with_booking, add_booking_on_flight, count_rows, new_connection
 
 KEY = "test-webhook-key-0123456789"
@@ -298,6 +298,7 @@ def test_after_an_early_departure_a_delay_or_a_conflict_changes_nothing(api, db,
 
 
 def test_a_delay_of_8h_is_a_cancellation(api, db, sqs, suppliers):
+    app.dependency_overrides[get_received_at] = lambda: SCHEDULED - timedelta(days=3)  # before the new time
     book(db)
 
     response = post(api, [row(480)])
@@ -307,4 +308,4 @@ def test_a_delay_of_8h_is_a_cancellation(api, db, sqs, suppliers):
     assert [kind for kind, _ in disruption] == ["CANCELLED"]
     assert cases == ["OPEN"]
     assert job_count(sqs) == 1
-    assert len(suppliers.calls) == 1
+    assert len(suppliers.calls) == 2  # the old flight, and the private block of the new time

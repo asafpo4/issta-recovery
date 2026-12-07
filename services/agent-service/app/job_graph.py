@@ -31,7 +31,7 @@ import logging
 import time
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from functools import partial
@@ -41,12 +41,12 @@ import httpx2
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
-from app.allocation import FlightKey, allocate, build_problem
+from app.allocation import Allocation, FlightKey, allocate, build_problem
 from app.allocation_choice import AllocationChoice, choose_allocation
 from app.candidates import fetch_nearby_blocks, find_candidates
 from app.explain import Draft, explain_once
 from app.explain_guardrail import check_explanation
-from app.holding import CaseHolds, HoldResult, hold_allocation
+from app.holding import BEFORE_DELAYED_FLIGHT_MARGIN, CaseHolds, HoldResult, hold_allocation
 from app.jobs import CaseInfo, Job
 from app.law import Passage, Situation, situation_of, template_text
 from app.llm import LlmClient, LlmError
@@ -61,7 +61,7 @@ from app.rules.distances import DistanceTable, UnknownAirport
 from app.rules.hotel import HotelOutcome, outcome_for_flight, outcome_for_refund, within_cap
 from app.rules.tiers import distance_tier
 from app.saved_plan import SavedPlan
-from app.suppliers import SeatBlock, hold_seats
+from app.suppliers import SeatBlock, get_seat_block, hold_seats
 from app.tracing import NULL_TRACER, Tracer
 from app.trips import (
     AlternativePayload,
@@ -177,17 +177,45 @@ def with_hotel(job: Job, case: CaseInfo, offers: list[Offer], held: CaseHolds) -
     ]
 
 
-def case_offers(case: CaseInfo, amounts: CancellationAmounts, held: CaseHolds) -> list[Offer]:
+def add_delayed_flight(
+    job: Job, choice: AllocationChoice, ranked: dict, block: SeatBlock,
+    amounts: dict[int, CancellationAmounts], case_ids: set[int],
+) -> tuple[AllocationChoice, dict]:
+    """Make the delayed flight one of the 2 options of these cases: their first planned flight stays, and this one
+    takes the second place (or the first, when there is no other). It is added AFTER the allocation, so neither
+    the model nor the code's plan can leave it out. It goes last in the ranked list: no hold falls back past it."""
+    key = FlightKey(flight_number=block.flight_number, direction=block.direction, scheduled_time=block.scheduled_time)
+    entries = [
+        entry.model_copy(update={"options": entry.options[:1] + [key]}) if entry.case_id in case_ids else entry
+        for entry in choice.allocation.cases
+    ]
+    ranked = {
+        case_id: found + rank_candidates(job.flight, [block], amounts[case_id]) if case_id in case_ids else found
+        for case_id, found in ranked.items()
+    }
+    return replace(choice, allocation=Allocation(cases=entries)), ranked
+
+
+def case_offers(job: Job, case: CaseInfo, amounts: CancellationAmounts, held: CaseHolds) -> list[Offer]:
     """The final offers of a case: its held alternatives, then the refund. ONE place: the posted offers and the
     situation of the explanation are both made from this list, so they can never disagree."""
-    return alternative_offers(held) + [refund_offer(case, amounts, held)]
+    refund = refund_offer(case, amounts, held)
+    # The delayed flight is not a replacement that can lower the compensation: it owes what the refund owes.
+    alternatives = [
+        offer.model_copy(update={"compensation_amount": refund.compensation_amount, "half_compensation": False})
+        if job.is_delayed_flight(offer) else offer
+        for offer in alternative_offers(held)
+    ]
+    return alternatives + [refund]
 
 
 def situations_by_case(state: dict) -> dict[int, Situation]:
     """case id -> its Situation, for every OPEN case (the state needs open_cases, amounts and held)."""
     by_id = {c.case_id: c for c in state["open_cases"]}
     return {
-        held.case_id: situation_of(by_id[held.case_id], case_offers(by_id[held.case_id], state["amounts"][held.case_id], held))
+        held.case_id: situation_of(
+            by_id[held.case_id], case_offers(state["job"], by_id[held.case_id], state["amounts"][held.case_id], held)
+        )
         for held in state["held"].cases
     }
 
@@ -199,9 +227,9 @@ class JobState(TypedDict, total=False):
     split_cases:                  contact_cases, open_cases
     load_plan:                    open_cases (only those still OPEN); with a saved plan also choice, ranked
     compute_amounts:              amounts_known, amounts
-    search_blocks:                blocks
+    search_blocks:                blocks, delayed_block
     rank:                         ranked
-    choose:                       choice
+    choose:                       choice (and ranked, when the delayed flight is added)
     save_plan:                    choice, ranked (those of the stored plan)
     hold:                         held
     plan_explanations:            case_situation, situations, passages, rag_source, texts, pending, drafts,
@@ -220,6 +248,7 @@ class JobState(TypedDict, total=False):
     amounts_known: bool  # False: unknown airport or no amounts for the year (the conditional edge reads it)
     amounts: dict[int, CancellationAmounts]  # case id -> amounts
     blocks: list[SeatBlock]  # the seat blocks near the cancelled flight (one search per job)
+    delayed_block: SeatBlock | None  # the flight itself at its new time, when it can be offered
     ranked: dict[int, list[RankedCandidate]]  # case id -> candidates, best first
     choice: AllocationChoice  # the allocation to use, and where it came from (model or fallback)
     held: HoldResult  # the holds really made, every case listed
@@ -355,7 +384,17 @@ def build_graph(deps: JobGraphDeps):
 
     def search_blocks(state: JobState) -> JobState:
         # One search for the whole job, not one per case: all cases are about the same flight.
-        return {"blocks": fetch_nearby_blocks(deps.suppliers_client, state["job"].flight, state["now"])}
+        job, now = state["job"], state["now"]
+        # A delay of 8h or more: its private block, while a hold on it can still be made. None = the job is a
+        # plain cancellation.
+        delayed = None
+        if job.type == "CANCELLED" and job.new_time is not None and job.new_time - now > BEFORE_DELAYED_FLIGHT_MARGIN:
+            block = get_seat_block(deps.suppliers_client, job.flight.flight_number, job.flight.direction, job.new_time)
+            if block is not None and not block.cancelled:
+                delayed = block
+        # It is never planned like another flight, also if the search shows it.
+        blocks = [b for b in fetch_nearby_blocks(deps.suppliers_client, job.flight, now) if not job.is_delayed_flight(b)]
+        return {"blocks": blocks, "delayed_block": delayed}
 
     def rank(state: JobState) -> JobState:
         # The legal and hotel rules, in code: which flights may be offered to each case, and in what order.
@@ -376,7 +415,11 @@ def build_graph(deps: JobGraphDeps):
         # its answer in code and falls back to allocate() when anything is wrong. build_problem failing is a
         # bug in our data, not a model failure: it leaves the node, as it always did.
         job, cases, ranked, amounts = state["job"], state["open_cases"], state["ranked"], state["amounts"]
-        stakes = {c.case_id: stake(job, c, ranked[c.case_id], amounts[c.case_id]) for c in cases}
+        delayed = state["delayed_block"]
+        with_delayed = {c.case_id for c in cases if delayed is not None and delayed.free >= c.passenger_count}
+        stakes = {
+            c.case_id: stake(job, c, ranked[c.case_id], amounts[c.case_id], c.case_id in with_delayed) for c in cases
+        }
         problem = build_problem(cases, ranked, stakes)
         try:
             facts = add_costs(facts_from_ranked(ranked), ranked, hotel_outcomes(job, cases, ranked))
@@ -384,18 +427,30 @@ def build_graph(deps: JobGraphDeps):
             # The facts for the prompt cannot be made: that is a failure of the model path, not of the job.
             choice = AllocationChoice(allocation=allocate(problem), source="fallback", reason="prompt_error")
         else:
-            bookings = {c.case_id: case_facts(job, c, amounts[c.case_id]) for c in cases}
+            bookings = {c.case_id: case_facts(job, c, amounts[c.case_id], c.case_id in with_delayed) for c in cases}
             choice = choose_allocation(problem, facts, deps.llm, bookings)
         # Only the source and the reason code: never the prompt, the answer or a flight.
         logger.info("allocation source=%s reason=%s", choice.source, choice.reason or "none")
-        return {"choice": choice}
+        if not with_delayed:
+            return {"choice": choice}
+        choice, ranked = add_delayed_flight(job, choice, ranked, delayed, amounts, with_delayed)
+        return {"choice": choice, "ranked": ranked}
 
     def hold(state: JobState) -> JobState:
         # Holds are made AFTER the allocation is final. A hold that fails with 409 moves to the case's next
         # candidate (holding.py); a supplier error leaves here and nothing is released (PR 10).
+        # Only a delay of under 8h ends every hold before the new time: that traveler still has the delayed flight.
+        # A cancellation that carries a new_time keeps today's expiry for the other flights.
+        job = state["job"]
+        # Read from the job, so a retry with a saved plan gives that flight the same expiry.
+        delayed_flight = None
+        if job.type == "CANCELLED" and job.new_time is not None:
+            delayed_flight = FlightKey(flight_number=job.flight.flight_number, direction=job.flight.direction,
+                                       scheduled_time=job.new_time)
         held = hold_allocation(
             state["choice"].allocation, state["open_cases"], state["ranked"],
-            partial(hold_seats, deps.suppliers_client), state["now"], state["job"].new_time,
+            partial(hold_seats, deps.suppliers_client), state["now"],
+            job.new_time if job.type == "DELAY_5H" else None, delayed_flight,
         )
         return {"held": held}
 
@@ -404,7 +459,7 @@ def build_graph(deps: JobGraphDeps):
         explanations = state.get("explanations", {})
         for held in state["held"].cases:  # sorted by case id
             case = by_id[held.case_id]
-            offers = case_offers(case, state["amounts"][case.case_id], held)
+            offers = case_offers(state["job"], case, state["amounts"][case.case_id], held)
             post(state["job"], case, with_hotel(state["job"], case, offers, held),
                  explanations.get(case.case_id))
         logger.info("job done: disruption %s, %s holds", state["job"].disruption_id,

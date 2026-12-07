@@ -111,7 +111,12 @@ def create_hold(body: HoldIn, response: Response) -> HoldOut:
     return hold
 
 
-def finish_hold(hold_id: int, new_status: str, block_update: str) -> HoldOut:
+# A seat on a cancelled flight cannot be confirmed. Only a HELD hold is checked: the UPDATE below matches nothing
+# else, so a repeated confirm of a CONFIRMED hold still answers 200.
+FLIGHT_FLIES = " AND NOT EXISTS (SELECT 1 FROM seat_block b WHERE b.id = seat_block_id AND b.cancelled_at IS NOT NULL)"
+
+
+def finish_hold(hold_id: int, new_status: str, block_update: str, only_if: str = "") -> HoldOut:
     """Move a HELD hold to new_status and update its block. Safe to repeat.
 
     The UPDATE ... WHERE status = 'HELD' matches once. A second or concurrent call
@@ -121,7 +126,8 @@ def finish_hold(hold_id: int, new_status: str, block_update: str) -> HoldOut:
     with connect() as conn:
         with conn.transaction():
             row = conn.execute(
-                "UPDATE seat_hold SET status = %s WHERE id = %s AND status = 'HELD' RETURNING seat_block_id, passengers",
+                "UPDATE seat_hold SET status = %s WHERE id = %s AND status = 'HELD'" + only_if
+                + " RETURNING seat_block_id, passengers",
                 (new_status, hold_id),
             ).fetchone()
             if row is not None:
@@ -129,6 +135,8 @@ def finish_hold(hold_id: int, new_status: str, block_update: str) -> HoldOut:
             hold = read_hold(conn, hold_id)
     if hold is None:
         raise HTTPException(status_code=404, detail="No such hold")
+    if hold.status == "HELD":  # still HELD after the UPDATE: only_if refused it
+        raise HTTPException(status_code=409, detail="This flight is cancelled")
     if hold.status != new_status:
         raise HTTPException(status_code=409, detail=f"The hold is already {hold.status}")
     return hold
@@ -173,6 +181,7 @@ def confirm_hold(hold_id: int) -> HoldOut:
         hold_id,
         "CONFIRMED",
         "UPDATE seat_block SET held = held - %(n)s, sold = sold + %(n)s WHERE id = %(block_id)s",
+        only_if=FLIGHT_FLIES,
     )
 
 

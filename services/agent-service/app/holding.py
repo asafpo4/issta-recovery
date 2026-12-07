@@ -50,6 +50,12 @@ def hold_expiry(now: datetime, departure: datetime, new_time: datetime | None = 
     return min(expiry, new_time - BEFORE_DELAYED_FLIGHT_MARGIN)
 
 
+def delayed_flight_expiry(now: datetime, departure: datetime) -> datetime:
+    """The hold of the traveler's own delayed flight: the earlier of now + 24h and 1h before it leaves. The usual
+    3h margin would lose a flight that leaves soon."""
+    return min(now + HOLD_MAX_LIFETIME, departure - BEFORE_DELAYED_FLIGHT_MARGIN)
+
+
 @dataclass(frozen=True)
 class HeldOption:
     candidate: RankedCandidate  # the flight, its compensation amount, exempt, shift
@@ -91,7 +97,7 @@ def _check_input(allocation: Allocation, cases: list[CaseInfo], ranked: dict) ->
 
 def _hold_one_slot(
     case: CaseInfo, candidates: list[RankedCandidate], planned: FlightKey, other: FlightKey | None,
-    held: list[HeldOption], hold: HoldFn, now: datetime, new_time: datetime | None,
+    held: list[HeldOption], hold: HoldFn, now: datetime, new_time: datetime | None, delayed_flight: FlightKey | None,
 ) -> HeldOption | None:
     """Try the planned flight, then each later candidate of the same case, until one is held."""
     already_held = {_key_of(option.candidate) for option in held}
@@ -100,7 +106,10 @@ def _hold_one_slot(
         key = _key_of(candidate)
         if key in already_held or key == other:
             continue
-        expires_at = hold_expiry(now, candidate.block.scheduled_time, new_time)
+        if key == delayed_flight:
+            expires_at = delayed_flight_expiry(now, candidate.block.scheduled_time)
+        else:
+            expires_at = hold_expiry(now, candidate.block.scheduled_time, new_time)
         if expires_at <= now:
             continue  # too close to departure (or to the delayed flight, or a late retry): the hold would be over
         answer = hold(str(case.case_id), candidate.block, case.passenger_count, expires_at)
@@ -112,7 +121,7 @@ def _hold_one_slot(
 
 def hold_allocation(
     allocation: Allocation, cases: list[CaseInfo], ranked: dict[int, list[RankedCandidate]],
-    hold: HoldFn, now: datetime, new_time: datetime | None = None,
+    hold: HoldFn, now: datetime, new_time: datetime | None = None, delayed_flight: FlightKey | None = None,
 ) -> HoldResult:
     """Make the holds of the plan: pass 1 (first options of all cases), then pass 2 (second options).
     cases are the OPEN cases of the job; ranked is the output of rank_candidates per case id."""
@@ -128,7 +137,7 @@ def hold_allocation(
             if slot >= len(options):
                 continue  # the plan has no option for this slot: the fallback only repairs a failed hold
             other = options[1 - slot] if len(options) > 1 else None
-            option = _hold_one_slot(case, ranked[case.case_id], options[slot], other, held[case.case_id], hold, now, new_time)
+            option = _hold_one_slot(case, ranked[case.case_id], options[slot], other, held[case.case_id], hold, now, new_time, delayed_flight)
             if option is not None:
                 held[case.case_id].append(option)
 

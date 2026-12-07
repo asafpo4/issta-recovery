@@ -13,7 +13,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
-from app.feed import DELAY_5H
+from app.feed import CANCELLED, DELAY_5H
 from app.messages import notification_text
 
 MAX_EXPLANATION_CHARS = 1500
@@ -183,14 +183,23 @@ def _store(
         raise OfferExpired()
 
     # A delayed flight: trips-service writes the text itself (fixed rights), so no explanation from the agent is kept.
-    disruption_type, *delayed = conn.execute(
+    disruption_type, scheduled_time, *delayed = conn.execute(
         """
-        SELECT d.type, f.flight_number, f.direction, f.airport_code, d.new_time
+        SELECT d.type, f.scheduled_time, f.flight_number, f.direction, f.airport_code, d.new_time
         FROM case_ c JOIN disruption d ON d.id = c.disruption_id JOIN flight f ON f.id = d.flight_id
         WHERE c.id = %s
         """,
         (case_id,),
     ).fetchone()
+    # A delay of 8h or more: is the flight itself, at its new time, one of the offers?
+    number, direction, _, new_time = delayed
+    own_flight = own_delay = None
+    if disruption_type == CANCELLED and new_time is not None:
+        own_flight = next(
+            (o for o in alternatives if (o.flight_number, o.direction, o.scheduled_time) == (number, direction, new_time)),
+            None,
+        )
+        own_delay = new_time - scheduled_time
     delayed = tuple(delayed) if disruption_type == DELAY_5H else None
     if delayed:
         explanation = None
@@ -233,7 +242,7 @@ def _store(
     link = f"{base_url.rstrip('/')}/offers/{token}" if token else None
     conn.execute(
         "INSERT INTO notification (case_id, channel, body) VALUES (%s, 'email', %s)",
-        (case_id, notification_text(alternatives, refund, link, explanation, delayed)),
+        (case_id, notification_text(alternatives, refund, link, explanation, delayed, own_flight, own_delay)),
     )
     return StoreResult(status="stored", case_status=new_status)
 
