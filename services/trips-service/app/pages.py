@@ -153,7 +153,9 @@ def build_page(conn: psycopg.Connection, token: str, now: datetime) -> Page:
 
 
 def render_page(page: Page) -> HTMLResponse:
-    html = ENV.get_template(page.template).render(**page.context)
+    # demo_back: the traveler pages link back to the demo page, under local only (step 10.5). Outside local it is False.
+    context = {**page.context, "demo_back": get_settings().app_env == "local"}
+    html = ENV.get_template(page.template).render(**context)
     return HTMLResponse(html, status_code=page.status, headers=PAGE_HEADERS)
 
 

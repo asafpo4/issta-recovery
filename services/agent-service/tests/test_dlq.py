@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from botocore.exceptions import ClientError
 
 from app import queue
 from app.config import get_settings
@@ -80,5 +81,5 @@ def test_aws_never_creates_the_dlq_or_sets_a_policy(sqs, monkeypatch):
     url = queue.queue_url(sqs, aws_settings)
 
     assert "RedrivePolicy" not in sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["All"])["Attributes"]
-    with pytest.raises(Exception):
+    with pytest.raises(ClientError):
         sqs.get_queue_url(QueueName=DLQ)

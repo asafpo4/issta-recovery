@@ -37,6 +37,14 @@
 The shown days are rounded down to one decimal.<br>
 Flights that already left are not shown: a traveler abroad is handled in M2.</p>
 
+<h2>Timers</h2>
+<form method="post" action="/demo/timers">
+  {% for minutes, label in timer_shifts.items() %}
+  <button type="submit" name="shift" value="{{ minutes }}">{{ label }}</button>
+  {% endfor %}
+</form>
+<p class="muted">They affect all local cases: every case that is due, and every choice that is waiting.</p>
+
 <h2>Cases</h2>
 <table>
   <tr><th>Case</th><th>Status</th><th>Booking</th><th>Cancelled flight</th><th>Offers</th><th>Notification</th><th>Link</th></tr>
