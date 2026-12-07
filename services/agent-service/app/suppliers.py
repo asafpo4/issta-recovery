@@ -95,6 +95,23 @@ def search_seat_blocks(
         raise SupplierError("suppliers-sim answer is not valid: " + _paths(exc)) from None
 
 
+def get_seat_block(client: httpx2.Client, flight_number: str, direction: str, scheduled_time: datetime) -> SeatBlock | None:
+    """One block by its flight, also a private one (the search never shows those). None when there is none."""
+    params = {"flight_number": flight_number, "direction": direction, "scheduled_time": _utc_text(scheduled_time)}
+    try:
+        response = client.get("/seat-blocks", params=params)
+    except httpx2.HTTPError as exc:
+        raise SupplierError(f"suppliers-sim did not answer ({type(exc).__name__})") from None
+    if response.status_code == 404:
+        return None
+    if response.status_code != 200:
+        raise SupplierError(f"suppliers-sim answered status {response.status_code}")
+    try:
+        return SeatBlock.model_validate_json(response.content)
+    except ValidationError as exc:
+        raise SupplierError("suppliers-sim answer is not valid: " + _paths(exc)) from None
+
+
 class Hold(BaseModel):
     """One seat hold: the answer of suppliers-sim (its HoldOut)."""
 

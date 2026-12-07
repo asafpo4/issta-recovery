@@ -84,11 +84,28 @@ def _with_hotel(line: str, offer: AlternativeOffer | RefundOffer) -> str:
     return f"{line} {sentence}" if sentence else line
 
 
-def _alternative_line(offer: AlternativeOffer) -> str:
+OWN_FLIGHT = "This is your own flight, at its new time."
+
+
+def duration_text(delay: timedelta) -> str:
+    hours, minutes = divmod(int(delay.total_seconds() // 60), 60)
+    return f"{hours}h {minutes}m" if minutes else f"{hours}h"
+
+
+def late_cancel_header(delay: timedelta) -> list[str]:
+    """For a delay of 8h or more, only when the delayed flight is really among the offers."""
+    return [
+        f"Your flight is delayed by {duration_text(delay)}.",
+        "By law a delay of 8 hours or more counts as a cancellation. You can choose to fly on it.",
+    ]
+
+
+def _alternative_line(offer: AlternativeOffer, own: bool = False) -> str:
     return (
         f"- Flight {offer.flight_number}, {route_text(offer.direction, offer.airport_code)}, "
         f"{format_time(offer.scheduled_time)} (Israel time). "
         f"Compensation: {compensation_text(offer.compensation_amount, offer.half_compensation)}. Held until {format_time(offer.expires_at)}."
+        + (f" {OWN_FLIGHT}" if own else "")
     )
 
 
@@ -129,6 +146,8 @@ def notification_text(
     link: str | None,
     explanation: str | None = None,
     delayed: tuple[str, str, str, datetime] | None = None,
+    own_flight: AlternativeOffer | None = None,
+    own_delay: timedelta | None = None,
 ) -> str:
     """The body of the one notification of a case. link is None when the case has no offers.
 
@@ -136,15 +155,19 @@ def notification_text(
     blank line on each side. A case with no offers has no link, so it gets no explanation.
 
     delayed = (flight number, direction, airport, new time) for a delay of 5h: the text says delayed, the fixed
-    7(b) rights take the place of any explanation, and they are given also when there are no offers."""
+    7(b) rights take the place of any explanation, and they are given also when there are no offers.
+
+    own_flight = the alternative that is the traveler's own flight, delayed by own_delay (8h or more)."""
     lines = delayed_header(*delayed) if delayed else ["Your flight was cancelled."]
+    if own_flight is not None:
+        lines = late_cancel_header(own_delay)
     if delayed:
         # The keep-flight sentence only where there is something to choose.
         choice = [KEEP_FLIGHT] if alternatives or refund else []
         explanation = "\n".join([*DELAY_5H_RIGHTS, *choice])
     if alternatives:
         lines.append("We are holding these alternatives for you:")
-        lines.extend(_with_hotel(_alternative_line(offer), offer) for offer in alternatives)
+        lines.extend(_with_hotel(_alternative_line(offer, offer is own_flight), offer) for offer in alternatives)
         if refund:
             lines.append(_with_hotel(_refund_line(refund), refund))
         link_line = f"Choose here: {link}"

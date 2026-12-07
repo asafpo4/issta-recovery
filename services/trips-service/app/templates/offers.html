@@ -6,6 +6,9 @@
 {% if delayed %}
 <h1>Your flight is delayed</h1>
 <p>New time: {{ new_time }} (Israel time)</p>
+{% elif late_by %}
+<h1>Your flight is delayed by {{ late_by }}</h1>
+<p>By law a delay of 8 hours or more counts as a cancellation. You can choose to fly on it.</p>
 {% else %}
 <h1>Your flight was cancelled</h1>
 {% endif %}
@@ -19,6 +22,7 @@
   <p>Flight {{ a.flight_number }}, {{ a.route }}<br>
      Departs {{ a.departs }} (Israel time)<br>
      Compensation: {{ a.compensation }}</p>
+  {% if a.own_flight %}<p>This is your own flight, at its new time.</p>{% endif %}
   {% if a.hotel %}<p>{{ a.hotel }}</p>{% endif %}
   {% if a.held %}
   <p class="muted">Held until {{ a.held_until }} (Israel time)</p>

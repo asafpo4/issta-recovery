@@ -95,6 +95,16 @@ class Job(_Strict):
             raise ValueError("new_time is required for DELAY_5H")
         return self
 
+    def is_delayed_flight(self, flight) -> bool:
+        """True for the cancelled flight itself at its new time (a delay of 8h or more). flight is anything with a
+        number, a direction and a scheduled time. Always False for DELAY_5H: that traveler keeps the flight."""
+        return (
+            self.type == "CANCELLED"
+            and self.new_time is not None
+            and (flight.flight_number, flight.direction, flight.scheduled_time)
+            == (self.flight.flight_number, self.flight.direction, self.new_time)
+        )
+
 
 class JobParseError(Exception):
     """The message is not a valid job. The text has field paths and error types, never the input values."""

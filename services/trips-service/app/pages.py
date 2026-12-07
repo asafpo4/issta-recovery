@@ -21,13 +21,14 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from app.agent import get_agent_client
 from app.choice import finish_choice
 from app.config import get_settings
-from app.feed import DELAY_5H
+from app.feed import CANCELLED, DELAY_5H
 from app.internal import get_now
 from app.messages import (
     DELAY_5H_RIGHTS,
     HOTEL_CONTACT,
     KEEP_FLIGHT,
     compensation_text,
+    duration_text,
     format_money,
     format_nis,
     format_time,
@@ -60,10 +61,12 @@ PAGE_QUERY = """
     SELECT c.status, c.token_expires_at, c.chosen_offer_id, b.status,
            o.id, o.kind, f.flight_number, f.direction, f.airport_code, f.scheduled_time,
            o.refund_amount, o.compensation_amount, o.expires_at, c.explanation, d.type, d.new_time,
-           o.half_compensation, o.hotel, c.hotel_failed
+           o.half_compensation, o.hotel, c.hotel_failed,
+           df.flight_number, df.direction, df.scheduled_time
     FROM case_ c
     JOIN booking b ON b.id = c.booking_id
     JOIN disruption d ON d.id = c.disruption_id
+    JOIN flight df ON df.id = d.flight_id
     LEFT JOIN offer o ON o.case_id = c.id
     LEFT JOIN flight f ON f.id = o.flight_id
     WHERE c.token = %s
@@ -113,6 +116,8 @@ def _offer_view(row, now: datetime) -> dict:
         "held_until": format_time(expires),
         "held": expires > now,  # a hold can end before the token does
         "hotel": hotel_line(row[17]),
+        # A delay of 8h or more: this offer is the traveler's own flight at its new time.
+        "own_flight": row[14] == CANCELLED and (number, direction, scheduled) == (row[19], row[20], row[15]),
     }
 
 
@@ -136,6 +141,10 @@ def build_page(conn: psycopg.Connection, token: str, now: datetime) -> Page:
         for offer in offers:
             offer["held"] = False
     delayed = rows[0][14] == DELAY_5H
+    # "You can choose to fly on it" only while that offer can really be chosen.
+    late_by = None
+    if any(o["kind"] == "ALTERNATIVE" and o["own_flight"] and o["held"] for o in offers):
+        late_by = duration_text(rows[0][15] - rows[0][21])
 
     # 2. A finished choice is always shown, even after the token expired or the booking changed.
     if case_status in ("CHOSEN", "DONE"):
@@ -163,6 +172,7 @@ def build_page(conn: psycopg.Connection, token: str, now: datetime) -> Page:
             # The rights text of the case, or None. The template escapes it. A delay uses the fixed 7(b) rights.
             "explanation": "\n".join([*DELAY_5H_RIGHTS, KEEP_FLIGHT]) if delayed else rows[0][13],
             "delayed": delayed,
+            "late_by": late_by,
             "new_time": format_time(rows[0][15]) if delayed else None,
         },
     )
