@@ -53,14 +53,43 @@ def _refund_line(refund: RefundOffer) -> str:
     )
 
 
+# The rights of a delay of 5h to under 8h (sections 7(a) and 7(b)). Fixed text, used in the email and on the page.
+DELAY_5H_RIGHTS = (
+    "Under section 7(a) of the Aviation Services Law (2012) you are entitled to food, drinks and communication.",
+    "Under section 7(b), for a delay of 5 hours or more you may choose a refund or a replacement flight.",
+    "If the replacement flight you choose departs the next day, you are also entitled to lodging and transport.",
+)
+
+
+def delayed_header(flight_number: str, direction: str, airport_code: str, new_time: datetime) -> list[str]:
+    return [
+        f"Your flight {flight_number}, {route_text(direction, airport_code)}, is delayed.",
+        f"New time: {format_time(new_time)} (Israel time).",
+    ]
+
+
+def departed_delay_text(flight_number: str, direction: str, airport_code: str, new_time: datetime) -> str:
+    """A delay of 5h learned after the new departure time: the rights and a contact, no offers."""
+    return "\n".join([*delayed_header(flight_number, direction, airport_code, new_time), *DELAY_5H_RIGHTS, CONTACT])
+
+
 def notification_text(
-    alternatives: list[AlternativeOffer], refund: RefundOffer | None, link: str | None, explanation: str | None = None
+    alternatives: list[AlternativeOffer],
+    refund: RefundOffer | None,
+    link: str | None,
+    explanation: str | None = None,
+    delayed: tuple[str, str, str, datetime] | None = None,
 ) -> str:
     """The body of the one notification of a case. link is None when the case has no offers.
 
     The explanation (the rights text, written by agent-service) goes after the facts and before the link, with a
-    blank line on each side. A case with no offers has no link, so it gets no explanation."""
-    lines = ["Your flight was cancelled."]
+    blank line on each side. A case with no offers has no link, so it gets no explanation.
+
+    delayed = (flight number, direction, airport, new time) for a delay of 5h: the text says delayed, the fixed
+    7(b) rights take the place of any explanation, and they are given also when there are no offers."""
+    lines = delayed_header(*delayed) if delayed else ["Your flight was cancelled."]
+    if delayed:
+        explanation = "\n".join(DELAY_5H_RIGHTS)
     if alternatives:
         lines.append("We are holding these alternatives for you:")
         lines.extend(_alternative_line(offer) for offer in alternatives)
@@ -73,6 +102,8 @@ def notification_text(
         link_line = f"You can choose the refund here: {link}"
     else:
         lines.append(f"We could not prepare an offer for you. {CONTACT}")
+        if delayed:
+            lines.extend(["", explanation])
         return "\n".join(lines)
     if explanation:
         lines.extend(["", explanation, ""])
@@ -102,12 +133,48 @@ def confirmation_text_alternative(
     )
 
 
-def confirmation_text_refund(refund_amount: Decimal, compensation: Decimal) -> str:
+def confirmation_text_refund(refund_amount: Decimal, compensation: Decimal, delayed: bool = False) -> str:
     """The notification when the traveler's refund is recorded."""
     return "\n".join(
         [
             "Your choice is confirmed.",
-            f"Your booking is cancelled. Refund: {format_nis(refund_amount)}. "
+            f"{'Your refund is recorded' if delayed else 'Your booking is cancelled'}. Refund: {format_nis(refund_amount)}. "
             f"Compensation with the refund: {format_money(compensation)}.",
+        ]
+    )
+
+
+def delay_2h_text(flight_number: str, direction: str, airport_code: str, new_time: datetime) -> str:
+    """The rights text of a delay of 2h to under 5h. Fixed text: no model, no amounts."""
+    return "\n".join(
+        [
+            f"Your flight {flight_number}, {route_text(direction, airport_code)}, is delayed.",
+            f"New time: {format_time(new_time)} (Israel time).",
+            "Under section 7(a) of the Aviation Services Law (2012), a delay of 2 hours or more entitles you to food, drinks and communication.",
+            "Under section 7(b), a delay of 5 hours or more also gives a refund or a replacement flight, your choice.",
+        ]
+    )
+
+
+def early_text(flight_number: str, direction: str, airport_code: str, new_time: datetime) -> str:
+    """The rights text of a departure more than 5h early. The condition and the 8h band are stated; no amounts."""
+    return "\n".join(
+        [
+            f"Your flight {flight_number}, {route_text(direction, airport_code)}, now departs earlier than planned.",
+            f"New time: {format_time(new_time)} (Israel time).",
+            "Under section 8(a) of the Aviation Services Law (2012): if it is brought forward by more than 5 hours "
+            "and you were told less than 14 days before the original time, you may be entitled to a refund or a replacement flight.",
+            "Under section 8(b), if it is brought forward by more than 8 hours, compensation may also be owed.",
+            "Please contact an Issta representative for a refund, a replacement flight or compensation.",
+        ]
+    )
+
+
+def cancel_notice_text(flight_number: str, direction: str, airport_code: str) -> str:
+    """Sent once per case when a cancellation follows an early departure or a delay of 5h."""
+    return "\n".join(
+        [
+            f"Your flight {flight_number}, {route_text(direction, airport_code)}, is cancelled.",
+            "Compensation may be owed. Please contact an Issta representative.",
         ]
     )

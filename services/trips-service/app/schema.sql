@@ -47,13 +47,16 @@ CREATE TABLE IF NOT EXISTS disruption (
     UNIQUE (flight_id)
 );
 
+-- Step 9.3a: a new disruption type stores its time (the new departure time of a delay or an early departure).
+ALTER TABLE disruption ADD COLUMN IF NOT EXISTS new_time timestamptz;
+
 -- One case per booking per disruption. token is the one-case link, with its expiry.
 CREATE TABLE IF NOT EXISTS case_ (
     id               bigserial PRIMARY KEY,
     booking_id       bigint NOT NULL REFERENCES booking (id),
     disruption_id    bigint NOT NULL REFERENCES disruption (id),
     status           text   NOT NULL DEFAULT 'OPEN'
-                     CHECK (status IN ('OPEN', 'OFFERED', 'CHOSEN', 'DONE', 'CONTACT')),
+                     CHECK (status IN ('OPEN', 'OFFERED', 'CHOSEN', 'DONE', 'CONTACT', 'INFORMED')),
     token            text   UNIQUE,
     token_expires_at timestamptz,
     chosen_offer_id  bigint,        -- the offer the traveler chose (step 5.2); the foreign key is added below
@@ -64,6 +67,18 @@ CREATE TABLE IF NOT EXISTS case_ (
 -- Step 7.6: the rights text of the case (written by agent-service). IF NOT EXISTS: safe on a database that
 -- already has the table, and when this file runs again.
 ALTER TABLE case_ ADD COLUMN IF NOT EXISTS explanation text;
+
+-- Step 9.3a: the status INFORMED (a delay of 2h: rights message, no offers). The name is fixed, so this runs once.
+-- An existing database still has the old check under its automatic name: it is replaced here.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'case_status_check'
+                   AND connamespace = current_schema()::regnamespace) THEN
+        ALTER TABLE case_ DROP CONSTRAINT IF EXISTS case__status_check;
+        ALTER TABLE case_ ADD CONSTRAINT case_status_check
+            CHECK (status IN ('OPEN', 'OFFERED', 'CHOSEN', 'DONE', 'CONTACT', 'INFORMED'));
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS offer (
     id                  bigserial PRIMARY KEY,

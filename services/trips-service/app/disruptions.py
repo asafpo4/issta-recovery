@@ -1,4 +1,10 @@
-"""Disruptions: one per flight, stored idempotently. The database decides new versus duplicate."""
+"""Disruptions: one per flight, stored idempotently. The database decides new versus duplicate.
+
+Rules of a later report on the same flight:
+- After DELAY_2H, a CANCELLED or a delay of 5h replaces it: the cases are handled as new.
+- After EARLY or a delay of 5h, a CANCELLED adds one notice per case, once. No new offers.
+- Nothing else replaces anything: the first stored disruption stays, as the spec says.
+"""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -6,8 +12,17 @@ from datetime import datetime
 import psycopg
 from psycopg.pq import TransactionStatus
 
-from app.cases import open_cases, open_conflict_cases
-from app.feed import CANCELLED, CONFLICT
+from app.cases import (
+    add_cancel_notice,
+    open_cases,
+    open_conflict_cases,
+    open_delayed_cases,
+    open_departed_cases,
+    open_early_cases,
+    open_informed_cases,
+    reopen_informed_cases,
+)
+from app.feed import CANCELLED, CONFLICT, DELAY_2H, DELAY_5H, DELAY_5H_DEPARTED, EARLY
 
 AIRLINE_WEBHOOK = "AIRLINE_WEBHOOK"
 FEED = "FEED"
@@ -25,14 +40,19 @@ FIND_FLIGHT_WITH_BOOKINGS = """
 
 # Returns a row only when the disruption is new. A second insert for the same flight does nothing.
 INSERT_DISRUPTION = """
-    INSERT INTO disruption (flight_id, type, source, notice_at)
-    VALUES (%s, %s, %s, %s)
+    INSERT INTO disruption (flight_id, type, source, notice_at, new_time)
+    VALUES (%s, %s, %s, %s, %s)
     ON CONFLICT (flight_id) DO NOTHING
     RETURNING id
 """
 
-# The disruption of a flight, new or old: the handler needs its id and whether its job was sent.
+# The disruption of a flight, new or old: the handler needs its id, its type and whether its job was sent.
 SELECT_DISRUPTION = "SELECT id, type, job_sent_at FROM disruption WHERE flight_id = %s"
+
+# A report that replaces a delay of 2h (new_time is NULL for a cancellation).
+REPLACE_DISRUPTION = "UPDATE disruption SET type = %s, source = %s, notice_at = %s, new_time = %s WHERE id = %s"
+
+JOB_TYPES = (CANCELLED, DELAY_5H)  # the types that send a job to agent-service
 
 
 @dataclass(frozen=True)
@@ -41,7 +61,24 @@ class Recording:
 
     answer: str
     disruption_id: int | None  # None when ignored: there is no disruption
-    job_sent: bool  # True when no job must be sent: it was sent before, or the disruption is a CONFLICT
+    job_sent: bool  # True when no job is needed or it was sent before; False when the caller must send it
+
+
+def _open_cases_for(conn: psycopg.Connection, disruption_id: int, flight_id: int, disruption_type: str) -> None:
+    if disruption_type == CANCELLED:
+        open_cases(conn, disruption_id, flight_id)
+    elif disruption_type == CONFLICT:
+        open_conflict_cases(conn, disruption_id, flight_id)
+    elif disruption_type == DELAY_2H:
+        open_informed_cases(conn, disruption_id, flight_id)
+    elif disruption_type == EARLY:
+        open_early_cases(conn, disruption_id, flight_id)
+    elif disruption_type == DELAY_5H:
+        open_delayed_cases(conn, disruption_id, flight_id)
+    elif disruption_type == DELAY_5H_DEPARTED:
+        open_departed_cases(conn, disruption_id, flight_id)
+    else:
+        raise ValueError(f"no cases for disruption type {disruption_type}")
 
 
 def record_disruption(
@@ -53,37 +90,49 @@ def record_disruption(
     notice_at: datetime,
     disruption_type: str = CANCELLED,
     source: str = AIRLINE_WEBHOOK,
+    new_time: datetime | None = None,
 ) -> Recording:
-    """Store the disruption (CANCELLED or CONFLICT) of one flight. Returns a Recording (answer, disruption id, job_sent).
+    """Store one report about a flight. Returns a Recording (answer, disruption id, job_sent).
 
-    The transaction is committed before this function returns, so the caller can answer
-    only after the row is safe. The connection must have no open transaction, otherwise
-    the commit would not commit this work. This function never sends the job: the handler does.
-
-    A new disruption also opens its cases (app/cases.py) in the same transaction. A duplicate
-    opens nothing, because the disruption insert did nothing. The first disruption of a flight is
-    final, whatever its type.
+    The transaction is committed before this function returns, so the caller can answer only after the row is
+    safe. The connection must have no open transaction. This function never sends the job: the handler does.
     """
     if conn.info.transaction_status != TransactionStatus.IDLE:
         raise RuntimeError("record_disruption needs a connection with no open transaction")
 
-    with conn.transaction():  # commits when this block ends, before the return below
+    with conn.transaction():  # commits when this block ends
         flight = conn.execute(FIND_FLIGHT_WITH_BOOKINGS, (flight_number, direction, scheduled_time)).fetchone()
-        inserted = None
-        disruption = None
-        if flight is not None:
-            inserted = conn.execute(INSERT_DISRUPTION, (flight[0], disruption_type, source, notice_at)).fetchone()
-            if inserted is not None:
-                # An exception here rolls back the disruption row too: one unit.
-                opener = open_conflict_cases if disruption_type == CONFLICT else open_cases
-                opener(conn, inserted[0], flight[0])
-            disruption = conn.execute(SELECT_DISRUPTION, (flight[0],)).fetchone()  # new or old row
+        if flight is None:
+            return Recording(answer="ignored", disruption_id=None, job_sent=False)
+        flight_id = flight[0]
 
-    if flight is None:
-        return Recording(answer="ignored", disruption_id=None, job_sent=False)
-    disruption_id, stored_type, job_sent_at = disruption
-    answer = "accepted" if inserted is not None else "duplicate"
-    # A CONFLICT never gets a job: its traveler is already asked to call, and agent-service only plans
-    # cancellations. The STORED type decides, so a later webhook or feed cannot change that.
-    job_sent = job_sent_at is not None or stored_type == CONFLICT
+        inserted = conn.execute(
+            INSERT_DISRUPTION, (flight_id, disruption_type, source, notice_at, new_time)
+        ).fetchone()
+        if inserted is not None:
+            disruption_id, stored_type, job_sent_at = inserted[0], disruption_type, None
+            # An exception here rolls back the disruption row too: one unit.
+            _open_cases_for(conn, disruption_id, flight_id, disruption_type)
+            answer = "accepted"
+        else:
+            disruption_id, stored_type, job_sent_at = conn.execute(SELECT_DISRUPTION, (flight_id,)).fetchone()
+            answer = "duplicate"
+            if stored_type == DELAY_2H and disruption_type in (CANCELLED, DELAY_5H, DELAY_5H_DEPARTED):
+                conn.execute(REPLACE_DISRUPTION, (disruption_type, source, notice_at, new_time, disruption_id))
+                reopen_informed_cases(
+                    conn,
+                    disruption_id,
+                    flight_id,
+                    departed=disruption_type == DELAY_5H_DEPARTED,
+                    delayed=disruption_type != CANCELLED,
+                )
+                # Also opens a case for a booking that had none, and marks the legs.
+                _open_cases_for(conn, disruption_id, flight_id, disruption_type)
+                stored_type, job_sent_at, answer = disruption_type, None, "accepted"
+            elif stored_type in (EARLY, DELAY_5H, DELAY_5H_DEPARTED) and disruption_type == CANCELLED:
+                if add_cancel_notice(conn, disruption_id, flight_id):
+                    answer = "accepted"
+
+    # Only some types have a job, and it is sent once. The STORED type decides.
+    job_sent = stored_type not in JOB_TYPES or job_sent_at is not None
     return Recording(answer=answer, disruption_id=disruption_id, job_sent=job_sent)

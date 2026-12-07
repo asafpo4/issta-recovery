@@ -21,7 +21,17 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 from app.config import get_settings
 from app.db import connect
 from app.disruptions import FEED, record_disruption
-from app.feed import CONFLICT, NONE, normalize
+from app.feed import (
+    CANCELLED,
+    CONFLICT,
+    DELAY_2H,
+    DELAY_5H,
+    DELAY_5H_DEPARTED,
+    EARLY,
+    classify,
+    departed_kind,
+    normalize,
+)
 from app.jobs import JobSendError, send_disruption_job
 from app.queue import get_sqs_client
 from app.suppliers import BlockCancelError, cancel_block, get_suppliers_client
@@ -30,7 +40,6 @@ router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 log = logging.getLogger(__name__)
 
 MAX_FEED_ROWS = 1000  # the watcher asks data.gov.il for at most this many
-DELAY_MINUTES = 120  # only counted for now; PR 9 acts on delays
 
 Direction = Literal["D", "A"]
 
@@ -145,20 +154,29 @@ def receive_flight_status(
 
     # 1. Record. Each flight is committed on its own.
     for flight in flights:
-        if flight.verdict == NONE:
-            # Nothing is stored: the first stored disruption is final, and delays belong to PR 9.
-            counts["delayed_2h"] += flight.delay_minutes >= DELAY_MINUTES
+        kind = classify(flight)
+        if kind is None:
             continue
-        disrupted.append(flight)
-        counts["conflicts"] += flight.verdict == CONFLICT
+        new_time = None
+        if kind in (DELAY_2H, DELAY_5H, EARLY):  # the new departure time: ticket time plus the delay
+            new_time = flight.scheduled_time + timedelta(minutes=flight.delay_minutes)
+        kind = departed_kind(kind, new_time, now)
+        if kind == DELAY_2H:
+            counts["delayed_2h"] += 1
+        if kind == CONFLICT:
+            counts["conflicts"] += 1
+        # Nobody is moved onto these. A delay of 2h and an early departure stay bookable.
+        if kind in (CANCELLED, CONFLICT, DELAY_5H, DELAY_5H_DEPARTED):
+            disrupted.append(flight)
         recording = record_disruption(
             conn,
             flight_number=flight.flight_number,
             direction=flight.direction,
             scheduled_time=flight.scheduled_time,
             notice_at=now,
-            disruption_type=flight.verdict,
+            disruption_type=kind,
             source=FEED,
+            new_time=new_time,
         )
         counts[recording.answer] += 1
         if recording.answer != "ignored" and not recording.job_sent:

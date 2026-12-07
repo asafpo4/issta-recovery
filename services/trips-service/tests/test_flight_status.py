@@ -347,13 +347,15 @@ def test_the_airline_webhook_after_a_conflict_sends_no_job(api, db, sqs):
 # --- delays ---
 
 
-def test_a_delayed_flight_stores_nothing(api, db, sqs, suppliers):
+def test_a_delay_of_2h_is_stored_without_a_job(api, db, sqs, suppliers):
     book(db)
 
     response = post(api, [row(status="DELAYED", updated="2026-12-08T17:30:00")])
 
     assert response.json()["delayed_2h"] == 1
-    assert counts(db) == (0, 0, 0)
+    assert counts(db) == (1, 1, 1)
+    assert db.execute("SELECT type FROM disruption").fetchone() == ("DELAY_2H",)
+    assert db.execute("SELECT status FROM case_").fetchone() == ("INFORMED",)
     assert suppliers.calls == []
     assert job_count(sqs) == 0
 

@@ -3,7 +3,12 @@
 {# Only a page with an explanation gets the rule: the line break of the text is kept by CSS, not by |safe. #}
 {% block style %}{% if explanation %}.rights { white-space: pre-line; }{% endif %}{% endblock %}
 {% block body %}
+{% if delayed %}
+<h1>Your flight is delayed</h1>
+<p>New time: {{ new_time }} (Israel time)</p>
+{% else %}
 <h1>Your flight was cancelled</h1>
+{% endif %}
 {% if alternatives %}
 <p>We are holding these alternatives for you.</p>
 {% for a in alternatives %}
