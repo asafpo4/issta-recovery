@@ -43,12 +43,16 @@ def execute(body: ExecuteBody, request: Request, client: httpx2.Client = Depends
         log.warning("execute case=%s: confirm failed: %s", body.case_id, exc)
         return error_response(request, 502, "bad_gateway", "The supplier could not confirm the hold", {})
 
-    if result.failed_releases:
+    if result.failed_releases or result.hotel_failed:
         # The confirm worked. The details tell the caller what happened, so it can run this again.
         details = {
             "confirmed": result.confirmed,
             "released": list(result.released),
             "failed_releases": result.failed_releases,
         }
-        return error_response(request, 502, "bad_gateway", "Some holds could not be released", details)
+        message = "Some holds could not be released"
+        if result.hotel_failed:
+            details["hotel_failed"] = True
+            message = "The hotel reservation could not be changed"
+        return error_response(request, 502, "bad_gateway", message, details)
     return {"status": "done", "confirmed": result.confirmed, "released": list(result.released)}

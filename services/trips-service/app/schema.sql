@@ -139,3 +139,9 @@ CREATE TABLE IF NOT EXISTS hotel_stay (
 
 -- Step 17.4: what this offer does to the hotel (written by agent-service). NULL: flight only, or an older offer.
 ALTER TABLE offer ADD COLUMN IF NOT EXISTS hotel jsonb;
+
+-- Step 17.5. A cancelled stay is kept, marked. seat_confirmed: a choice whose seat is already confirmed is
+-- never undone. hotel_failed: the choice ended but the hotel was not changed (the page says to contact us).
+ALTER TABLE hotel_stay ADD COLUMN IF NOT EXISTS cancelled boolean NOT NULL DEFAULT false;
+ALTER TABLE case_ ADD COLUMN IF NOT EXISTS seat_confirmed boolean NOT NULL DEFAULT false;
+ALTER TABLE case_ ADD COLUMN IF NOT EXISTS hotel_failed boolean NOT NULL DEFAULT false;

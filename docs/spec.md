@@ -10,14 +10,16 @@
 
 When an Issta flight is disrupted, an AI agent prepares a repaired trip (flight, hotel) for every affected traveler: up to 2 alternatives plus a refund. The traveler picks one from a link. Unsolved cases get a "contact an Issta representative" email.
 
-- **In scope**: cancellation, delay and early departure (outbound and return), rebooking onto Issta's own seat blocks, hotel changes and late-arrival notices, legal rights in code explained with RAG.
-- **Out of scope**: car rental, selling packages, payments and refund transfers, SMS, traveler accounts, real airline and hotel APIs (simulated), other airlines and MCP (stretch goals).
+- **In scope**: cancellation, delay and early departure (outbound and return), rebooking onto Issta's own seat blocks, hotel changes on the choice, after the seat (shown in offers and emails), legal rights in code explained with RAG.
+- **Out of scope**: car rental, sales, payments, SMS, accounts, real airline and hotel APIs (simulated), other airlines and MCP (stretch).
 
 About 1,000 travelers, **seeded** at each start (add-only) on **real** flights, so real cancellations hit them.
 
 **Assumptions** (these cases are not handled): (1) A flight is disrupted once, except: a worse report replaces a delay under 5h; after a 5h+ delay or early departure, a cancellation adds a contact message. (2) Only direct international Israir flights to or from Ben Gurion (domestic Eilat flights follow separate regulations). (3) Flight duration is fixed: arrival delay equals departure delay. (4) All times are Israel time. (5) No strikes, and no refusals for religious, medical or security reasons. (6) Disruptions are handled in arrival order. (7) "Extraordinary circumstances" never apply. (8) The feed's scheduled time of a flight never changes. (9) Amounts are known only for 2026 and listed airports.
 
-**Business assumptions** (not law): the 920 / 1,840 / 3,060 NIS package ticket price covers the whole ticket; food and transfer costs are fixed amounts; a refund before the trip also cancels the hotel, returns what was paid, and Issta bears the penalty.
+**Business assumptions** (not law): the 920 / 1,840 / 3,060 NIS ticket price covers the whole ticket; assistance is 100 NIS per traveler; a refunded hotel is paid back, Issta bears the penalty.
+
+**Hotel** (invented): 0 or 1 stay per booking, always rooms; free to cancel until check-in day, or non-refundable. Unused nights cost Issta one night (nothing if free at notice time), extra nights the nightly price. Unused nights are paid back; extra ones are "at no cost to you". Flights take 3h; landing before 06:00 is the previous night; check-out is the flight home.
 
 ## 3. User flow
 
@@ -28,10 +30,10 @@ flowchart LR
 
 **Delay** 2-5h: rights message (food, phone); 5-8h: also alternatives and refund; 8h+: as a cancellation. **Early departure** over 5h: rights message; for a refund or alternative, contact a representative.
 
-- **Refund**: before the trip, the return seat and hotel are cancelled; to keep the hotel, contact a representative first. On the return flight: half the ticket, hotel unchanged.
+- **Refund**: before the trip also cancels the return seat and hotel (to keep it, contact us first); on the return: half the ticket.
 - **Abroad** (outbound has departed): alternatives include extra hotel nights; the message lists what is owed while waiting.
 - **Expiry**: a hold ends after 24h, 3h before the alternative departs, or 1h before the delayed flight, whichever is first (checked every 5 min). A late click gets `409`.
-- **Contact email** (with rights and refund when relevant; the refund stays selectable): no valid alternative, expired offers, no hotel room or change, second disrupted flight, failed choice, refund abroad, or no choice by 18:00 when a room is needed tonight (offers stay).
+- **Contact email** (with rights and refund when relevant; the refund stays selectable): no valid alternative, expired offers, second disrupted flight, failed choice or hotel change (seat kept), or refund abroad.
 
 ## 4. Service architecture
 
@@ -57,15 +59,16 @@ flowchart LR
 
 | Step: code decides what is **allowed**, the agent what is **best** | Who |
 |---|---|
-| Rights, compensation, exemptions (14/7 days, 2/5/8h, distance), costs, hotel change, holds | Code |
-| Candidates: same airport, within 48h, 4h+ from now, free Issta seat. Ranked: no compensation owed, then same day, then the rest | Code |
-| One call per flight picks up to 2 flights per booking (passenger count, hotel policy, nights lost). No booking is split; all get a first option before any gets a second | **Agent** |
-| Message: code writes the facts; for a cancellation the agent explains law and hotel policy, once per situation | **Agent + RAG** |
-| Guardrail: only allowed flights, booking rules kept; no amounts, dates or times in AI text; only retrieved law sections cited | Code |
+| Rights, compensation, exemptions (14/7 days, 2/5/8h, distance), hotel, holds | Code |
+| Candidates: same airport, within 48h, 4h+ from now, free seat. Sorted by hotel + compensation cost, then exempt, same day | Code |
+| One call per flight picks up to 2 flights per booking by hotel cost: most travelers, then cheapest. No split bookings; first options before seconds | **Agent** |
+| Priority: *stake* (loss without its best flight), size, number; largest-first if it serves more | Code |
+| Message: code writes facts; the agent explains cancellation law | **Agent + RAG** |
+| Guardrail: allowed, no worse than code's plan; no amounts or dates in AI text; real citations | Code |
 
-- **Cost checks** (per traveler). *Repair expenses* = hotel penalty + extra nights + assistance. An alternative goes out automatically only if (1) repair expenses are at most 2,000 NIS, and (2) before the trip, also: repair expenses + its compensation ≤ ticket refund + compensation if nothing were offered + hotel penalty + assistance on a refund. The refund is never capped.
+- **Cost cap**: no offer if hotel + assistance exceeds 2,000 NIS per traveler, or no night is left; refunds are never capped. Priority counts compensation as full or zero.
 - **Legal**: no handling fee on airline cancellations (Supreme Court, 5.10.2026). Compensation follows the alternatives actually held, rechecked at sending. **Half compensation** (§6(b)), per offer, if no §6(c) exemption: an accepted alternative landing at most 2h / 3h / 4h late (up to 2,000 km / 4,500 km / longer).
-- **LangGraph**: `rules → candidates → allocate → check → hold`, then per booking `hotel → explain → guardrail → publish | contact`. **Langfuse**: one trace per flight, a span per node (prompts, tool calls, latency, cost; target $0.02 or less per case).
+- **LangGraph**: `rules → candidates → allocate → check → hold`, then per booking `explain → guardrail → publish | contact`. **Langfuse**: one trace per flight, a span per node (prompts, tool calls, latency, cost; target $0.02 or less per case), model vs code costs.
 
 ## 6. Requirements
 
@@ -74,7 +77,7 @@ flowchart LR
 | FR1 | Every 15 min, merge rows of one flight: number (`6H890` = `6H 890`), direction, scheduled time. Delay is from ticket time. Rows disagree on cancellation: contact email, no offers; else most severe |
 | FR2 | Airline webhooks (`CNL`, `TIM`) cover flights beyond the feed (3.5 days) |
 | FR3 | One disruption per flight (number, direction, scheduled time), one case per affected booking and disruption; plan saved before holds, reused on retry |
-| FR4 | Up to 2 held alternatives plus a refund, sent by email link. The choice is saved, then run (saga): undo a failed alternative, retry a failed cancellation, release unused holds |
+| FR4 | Up to 2 held alternatives plus a refund, by email link. The saved choice runs as a saga: undo a failed alternative, retry cancellation or hotel, release holds |
 | FR5 | Every notification stored with `sent_at`, append-only (proof of notice) |
 
 | Non-functional requirement | Target |
@@ -89,7 +92,7 @@ flowchart LR
 | Off the happy path | Behavior |
 |---|---|
 | Feed down, or a flight missing | Retry next run; missing never means cancelled |
-| Bedrock fails twice, bad allocation | By rank, larger booking first, then number |
+| Bedrock fails twice, bad allocation | Code's plan: by stake, larger booking, then number |
 | Bad AI text (after one retry), RAGFlow down | Fixed template with law sections |
 | Hold conflict | Next candidate; if none: refund plus contact email |
 | `OPEN` over 10 min | Contact email; late offers ignored |
@@ -101,13 +104,13 @@ flowchart LR
 |---|---|
 | BOOKING | contact traveler (name, email), passenger_count, package price, status |
 | SEGMENT | flight_no, direction, ticket departure and arrival (the Ben Gurion one is the scheduled time), status (confirmed / time changed / cancelled) |
-| HOTEL_STAY | dates, price paid, policy (free-cancel deadline, penalty) |
+| HOTEL_STAY | dates, nightly price, price paid, free-cancel deadline, cancelled |
 | DISRUPTION | flight_no, direction, scheduled_time, type, new_time, source, notice_at, allocation_plan |
 | CASE | status (`OPEN`, `OFFERED`, `CHOSEN`, `DONE`, `CONTACT`, `INFORMED`) |
 | OFFER, NOTIFICATION | kind, hold ids, cost, compensation, expires_at; channel, sent_at (append-only) |
 
-Relations: BOOKING → 2 SEGMENT (outbound, return), 1 HOTEL_STAY, 1 CASE per disrupted flight (a second case only sends the contact email); DISRUPTION → many CASE; CASE → many OFFER, NOTIFICATION.
-`suppliers-sim` owns SEAT_BLOCK, SEAT_HOLD, HOTEL_RESERVATION. One schema per service.
+Relations: BOOKING → 2 SEGMENT (outbound, return), 0 or 1 HOTEL_STAY, 1 CASE per disrupted flight (a second case only sends the contact email); DISRUPTION → many CASE; CASE → many OFFER, NOTIFICATION.
+`suppliers-sim` owns SEAT_BLOCK, SEAT_HOLD, HOTEL_RESERVATION.
 
 ## 8. Cloud architecture
 
@@ -122,14 +125,14 @@ flowchart LR
     EC2 --> LF[Langfuse cloud]
 ```
 
-- CI on every PR; CD on merge deploys only to the t3.medium and the Lambda, never the t3.xlarge. Prefix `asaf-issta-`; SES sandbox.
+- CI on every PR; CD on merge: t3.medium and Lambda only. Prefix `asaf-issta-`; SES sandbox.
 
 ## 9. Test plan
 
 | Level | What |
 |---|---|
-| Unit | Legal thresholds, half compensation, ranking, cost checks (table-driven); feed normalizer on real dirty rows |
+| Unit | Legal thresholds, half compensation, hotel costs and cap, priority (table-driven); feed normalizer on real dirty rows |
 | Agent | Valid allocation, guardrail rejection, wrong text → template, Bedrock timeout → fallback; 20 eval scenarios scored in Langfuse |
 | API + integration | Endpoints, error shape, duplicate webhook, wrong link or key, seat-hold race, offer expiry, retry with saved plan, saga rollback, refund, contact email after 10 min; after CD, a smoke test sends a `CNL` |
 
-Mocks: fake LLM, RAGFlow, Bedrock, SES, SQS (`moto`). CI runs a real Postgres.
+Mocks: LLM, RAGFlow, SES, SQS (`moto`); real Postgres.

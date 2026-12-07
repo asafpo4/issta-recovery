@@ -83,13 +83,15 @@ def _expire_one(conn: psycopg.Connection, case_id: int, now: datetime, base_url:
         if booking_status != "ACTIVE" or token_expires_at <= now:
             return
         refund = conn.execute(
-            "SELECT refund_amount, compensation_amount FROM offer WHERE case_id = %s AND kind = 'REFUND'", (case_id,)
+            "SELECT refund_amount, compensation_amount, hotel FROM offer WHERE case_id = %s AND kind = 'REFUND'",
+            (case_id,),
         ).fetchone()
+        amount, compensation, hotel = refund or (None, None, None)
         link = f"{base_url.rstrip('/')}/offers/{token}" if refund and token else None
         if delayed:
-            body = expired_delay_text(flight_number, direction, airport_code, new_time, link)
+            body = expired_delay_text(flight_number, direction, airport_code, new_time, link, hotel)
         else:
-            body = expired_text(*(refund or (None, None)), link)
+            body = expired_text(amount, compensation, link, hotel)
         _add_email(conn, case_id, body)
 
 

@@ -25,6 +25,7 @@ from app.feed import DELAY_5H
 from app.internal import get_now
 from app.messages import (
     DELAY_5H_RIGHTS,
+    HOTEL_CONTACT,
     KEEP_FLIGHT,
     compensation_text,
     format_money,
@@ -59,7 +60,7 @@ PAGE_QUERY = """
     SELECT c.status, c.token_expires_at, c.chosen_offer_id, b.status,
            o.id, o.kind, f.flight_number, f.direction, f.airport_code, f.scheduled_time,
            o.refund_amount, o.compensation_amount, o.expires_at, c.explanation, d.type, d.new_time,
-           o.half_compensation, o.hotel
+           o.half_compensation, o.hotel, c.hotel_failed
     FROM case_ c
     JOIN booking b ON b.id = c.booking_id
     JOIN disruption d ON d.id = c.disruption_id
@@ -139,7 +140,11 @@ def build_page(conn: psycopg.Connection, token: str, now: datetime) -> Page:
     # 2. A finished choice is always shown, even after the token expired or the booking changed.
     if case_status in ("CHOSEN", "DONE"):
         chosen = next((o for o in offers if o["id"] == chosen_offer_id), None)
-        return Page(200, "chosen.html", {"done": case_status == "DONE", "chosen": chosen, "token": token, "delayed": delayed})
+        hotel_contact = HOTEL_CONTACT if rows[0][18] else None
+        if chosen and hotel_contact:
+            chosen["hotel"] = ""  # the change was not made, so do not describe it
+        return Page(200, "chosen.html", {"done": case_status == "DONE", "chosen": chosen, "token": token,
+                                         "delayed": delayed, "hotel_contact": hotel_contact})
 
     # 3. Only OFFERED, and CONTACT with offers (a refund-only case), have an offers page.
     if case_status not in ("OFFERED", "CONTACT") or not offers:

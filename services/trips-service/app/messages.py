@@ -69,6 +69,16 @@ def hotel_line(hotel: dict | None) -> str:
     return "Hotel: no change."
 
 
+HOTEL_CONTACT = (
+    "We could not update your hotel booking. Please contact an Issta representative about your hotel."
+)
+
+
+def _refund_hotel(hotel: dict | None) -> list[str]:
+    """The hotel line of the emails that say the refund can still be chosen."""
+    return [f"With the refund: {hotel_line(hotel)}"] if hotel is not None else []
+
+
 def _with_hotel(line: str, offer: AlternativeOffer | RefundOffer) -> str:
     sentence = hotel_line(None if offer.hotel is None else offer.hotel.model_dump(mode="json"))
     return f"{line} {sentence}" if sentence else line
@@ -153,19 +163,23 @@ def notification_text(
     return "\n".join(lines)
 
 
-def expired_text(refund_amount: Decimal | None, compensation: Decimal | None, link: str | None) -> str:
+def expired_text(
+    refund_amount: Decimal | None, compensation: Decimal | None, link: str | None, hotel: dict | None = None
+) -> str:
     """The contact email when the held alternatives of a cancelled flight expired."""
     lines = ["Your flight was cancelled.", f"The replacement flights are no longer held. {CONTACT}"]
     if refund_amount is not None:
         lines.append(
             f"Refund: {format_nis(refund_amount)}. Compensation with the refund: {format_money(compensation)}."
         )
+        lines.extend(_refund_hotel(hotel))
         lines.append(f"You can still choose the refund here: {link}")
     return "\n".join(lines)
 
 
 def expired_delay_text(
-    flight_number: str, direction: str, airport_code: str, new_time: datetime, link: str | None
+    flight_number: str, direction: str, airport_code: str, new_time: datetime, link: str | None,
+    hotel: dict | None = None,
 ) -> str:
     """The email when the held alternatives of a delayed flight expired. The traveler need not act."""
     lines = [
@@ -174,6 +188,7 @@ def expired_delay_text(
         f"You do not need to do anything: your flight departs at {format_time(new_time)} (Israel time).",
     ]
     if link:
+        lines.extend(_refund_hotel(hotel))
         lines.append(f"If you prefer a refund, you can choose it until then: {link}")
     return "\n".join(lines)
 
@@ -181,19 +196,23 @@ def expired_delay_text(
 CHOICE_FAILED = "We could not complete your choice of a replacement flight."
 
 
-def failed_choice_text(refund_amount: Decimal | None, compensation: Decimal | None, link: str | None) -> str:
+def failed_choice_text(
+    refund_amount: Decimal | None, compensation: Decimal | None, link: str | None, hotel: dict | None = None
+) -> str:
     """The contact email when a choice failed (a cancelled flight, or a delayed one that already left)."""
     lines = [f"{CHOICE_FAILED} {CONTACT}"]
     if link:
         lines.append(
             f"Refund: {format_nis(refund_amount)}. Compensation with the refund: {format_money(compensation)}."
         )
+        lines.extend(_refund_hotel(hotel))
         lines.append(f"You can still choose the refund here: {link}")
     return "\n".join(lines)
 
 
 def failed_delay_choice_text(
-    flight_number: str, direction: str, airport_code: str, new_time: datetime, link: str | None
+    flight_number: str, direction: str, airport_code: str, new_time: datetime, link: str | None,
+    hotel: dict | None = None,
 ) -> str:
     """The email when a choice of a delayed traveler failed: the flight is kept, nothing is needed."""
     lines = [
@@ -202,6 +221,7 @@ def failed_delay_choice_text(
         f"You keep your flight and do not need to do anything: it departs at {format_time(new_time)} (Israel time).",
     ]
     if link:
+        lines.extend(_refund_hotel(hotel))
         lines.append(f"If you prefer a refund, you can choose it until then: {link}")
     return "\n".join(lines)
 
@@ -232,7 +252,7 @@ def conflict_text(flight_number: str, direction: str, airport_code: str, schedul
 
 def confirmation_text_alternative(
     flight_number: str, direction: str, airport_code: str, scheduled_time: datetime, compensation: Decimal,
-    half: bool = False,
+    half: bool = False, hotel: dict | None = None,
 ) -> str:
     """The notification when the traveler's alternative flight is confirmed."""
     return "\n".join(
@@ -241,17 +261,21 @@ def confirmation_text_alternative(
             f"Your new flight: Flight {flight_number}, {route_text(direction, airport_code)}, "
             f"{format_time(scheduled_time)} (Israel time). Your seats are confirmed.",
             f"Compensation: {compensation_text(compensation, half)}.",
+            *([hotel_line(hotel)] if hotel is not None else []),
         ]
     )
 
 
-def confirmation_text_refund(refund_amount: Decimal, compensation: Decimal, delayed: bool = False) -> str:
+def confirmation_text_refund(
+    refund_amount: Decimal, compensation: Decimal, delayed: bool = False, hotel: dict | None = None
+) -> str:
     """The notification when the traveler's refund is recorded."""
     return "\n".join(
         [
             "Your choice is confirmed.",
             f"{'Your refund is recorded' if delayed else 'Your booking is cancelled'}. Refund: {format_nis(refund_amount)}. "
             f"Compensation with the refund: {format_money(compensation)}.",
+            *([hotel_line(hotel)] if hotel is not None else []),
         ]
     )
 

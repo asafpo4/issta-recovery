@@ -87,7 +87,7 @@ OFFERS_QUERY = """
 """
 NOTIFICATIONS_QUERY = "SELECT case_id, body FROM notification WHERE case_id = ANY(%s) ORDER BY id"
 STAYS_QUERY = """
-    SELECT booking_id, check_in, check_out, nightly_price, free_cancel_until
+    SELECT booking_id, check_in, check_out, nightly_price, free_cancel_until, cancelled
     FROM hotel_stay WHERE booking_id = ANY(%s)
 """
 
@@ -150,9 +150,10 @@ def _dates(check_in, check_out) -> str:
     return f"{check_in:%d-%m} to {check_out:%d-%m}"
 
 
-def _stay_text(check_in, check_out, nightly, free_until) -> str:
+def _stay_text(check_in, check_out, nightly, free_until, cancelled) -> str:
     policy = "free cancellation" if free_until >= check_in else "non-refundable"
-    return f"{_dates(check_in, check_out)}, {format_nis(nightly)} a night, {policy}"
+    text = f"{_dates(check_in, check_out)}, {format_nis(nightly)} a night, {policy}"
+    return f"{text} (cancelled)" if cancelled else text
 
 
 def reservation_texts(client: httpx2.Client, booking_ids: list[int]) -> dict[int, list[str]] | None:
