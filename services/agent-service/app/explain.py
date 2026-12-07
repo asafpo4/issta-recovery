@@ -46,14 +46,6 @@ Your previous answer was rejected by an automatic check because {hint}. Write a 
 
 """
 
-# A good answer for the prompt. It must pass the guardrail with two passages (a test runs it).
-EXAMPLE_ANSWER = (
-    "You are entitled to choose between a refund and a replacement flight, whichever suits you better [P1]. "
-    "If you were told early enough about the cancellation, no compensation is owed, and otherwise compensation "
-    "may be owed for each passenger [P2]. The facts listed above were prepared for your booking, so please "
-    "review them before you choose."
-)
-
 PROMPT_RULES = """You are helping Issta, a travel company, to explain the rights of a traveler under an Israeli aviation law, after a flight of the traveler's package tour was cancelled.
 
 TASK
@@ -66,7 +58,7 @@ RULES (never break them)
 3. Style: calm, plain, respectful English, addressed to "you". Plain ASCII punctuation only. One paragraph: no list, no line break, no heading, no markup.
 4. Never write a digit or a number word (not even "two" or "half"), a date, a day, a time, an amount of money, a percentage, a link, an email address or a name. Do not say how much of the ticket is refunded: the facts block has the amounts.
 5. Never promise anything: do not use words such as "guarantee", "promise", "certainly" or "definitely".
-6. The labels decide which rights to explain. "leg: outbound" means the cancelled flight is the outbound flight of the trip, "leg: return" means it is the return flight. "replacement_flights_offered: no" means no replacement flight is offered: explain the refund and do not talk about choosing a flight. "compensation_owed: yes" means the facts block lists a compensation, "no" means it lists none: then explain in general terms why compensation may not be owed, and do not claim a specific reason that the labels do not give.
+6. The labels decide which rights to explain. "leg: outbound" means the cancelled flight is the outbound flight of the trip, "leg: return" means it is the return flight. "replacement_flights_offered: no" means no replacement flight is offered: explain the refund and do not talk about choosing a flight. "compensation_owed: yes" means the facts block lists a compensation sum for at least one option (an option marked "none owed" has none): say that the traveler is entitled to compensation wherever a sum is listed above, do not weaken that to "may be", and cite the passage that grants the compensation, not the passage about when no compensation is owed. If you also explain when no compensation is owed, do it in a separate sentence with that passage's marker. "compensation_owed: no" means it lists none: then explain in general terms why compensation may not be owed, and do not claim a specific reason that the labels do not give.
 
 """
 
@@ -79,9 +71,6 @@ PROMPT_BEFORE_DATA = PROMPT_RULES + PROMPT_DATA_INTRO
 
 PROMPT_AFTER_DATA = """
 </data>
-
-EXAMPLE OF A GOOD ANSWER (only for its style: write your own text from the passages above)
-{example}
 
 ANSWER FORMAT
 Reply with the paragraph only: no heading, no quotation marks, no text around it."""
@@ -115,7 +104,7 @@ def build_explain_prompt(situation: Situation, passages: list[Passage], rejected
         "passages:",
         *(_passage_line(number, passage) for number, passage in enumerate(passages, start=1)),
     ]
-    return PROMPT_RULES + retry + PROMPT_DATA_INTRO + "\n".join(data) + PROMPT_AFTER_DATA.format(example=EXAMPLE_ANSWER)
+    return PROMPT_RULES + retry + PROMPT_DATA_INTRO + "\n".join(data) + PROMPT_AFTER_DATA
 
 
 def explain_once(llm: LlmClient, situation: Situation, passages: list[Passage],

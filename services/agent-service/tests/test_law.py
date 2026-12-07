@@ -22,9 +22,9 @@ APPROVED_TEXT = (
     "About your rights\n"
     "Your flight was cancelled by the airline. Under the Aviation Services Law (Compensation and Assistance), 2012, "
     "you may choose a refund of your ticket or a replacement flight (section 6(a)(2)). "
-    "You may also be owed compensation for each passenger, as listed above (section 6(a)(3), Schedule 1). "
-    "No compensation is owed if you were told early enough, or if the replacement flight leaves close enough to "
-    "the original time (section 6(c)). "
+    "You are also entitled to compensation wherever a sum is listed above (section 6(a)(3), Schedule 1). "
+    "No compensation is owed if you were told early enough, or if the replacement flight leaves and lands close "
+    "enough to the original times (section 6(c)). "
     "The amounts and flights in this message were calculated by Issta's system from your booking."
 )
 
@@ -111,6 +111,10 @@ def test_no_alternatives_leaves_out_the_replacement_flight():
 def test_no_compensation_owed_says_so():
     assert "No compensation is owed here" in template_text(Situation("outbound", True, False))
     assert "No compensation is owed here" not in template_text(Situation("outbound", True, True))
+    assert (
+        "No compensation is owed here (section 6(c)): you were told early enough, or a replacement flight leaves "
+        "and lands close enough to the original times."
+    ) in template_text(Situation("outbound", True, False))
 
 
 # ---------------------------------------------------------------- situation_of

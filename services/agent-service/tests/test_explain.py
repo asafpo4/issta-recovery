@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from app.explain import (EXAMPLE_ANSWER, GENERIC_HINT, PROMPT_AFTER_DATA, PROMPT_BEFORE_DATA, RETRY_HINTS, Draft,
+from app.explain import (GENERIC_HINT, PROMPT_AFTER_DATA, PROMPT_BEFORE_DATA, RETRY_HINTS, Draft,
                          build_explain_prompt, explain_once)
 from app.explain_guardrail import RULES, check_explanation
 from app.law import Passage, Situation
@@ -93,10 +93,20 @@ def test_the_same_input_gives_the_same_prompt_and_another_situation_another_prom
     assert prompt(Situation("return", False, True)) != prompt()
 
 
-def test_the_example_passes_the_guardrail():
-    result = check_explanation(EXAMPLE_ANSWER, PASSAGES)
-    assert result.ok is True, result.code
-    assert EXAMPLE_ANSWER in prompt()
+@pytest.mark.parametrize("rejected_code", [None, "number_word"])
+def test_the_prompt_has_no_example_section(rejected_code):
+    # The real model copied the example sentences word for word, so there is no example.
+    text = build_explain_prompt(SITUATION, PASSAGES, rejected_code)
+    assert "EXAMPLE" not in text.upper()
+    assert "\n</data>\n\nANSWER FORMAT\n" in text
+
+
+def test_the_prompt_says_a_listed_compensation_is_not_weakened():
+    rules = prompt().split(START)[0]
+    for part in ('lists a compensation sum for at least one option', '"none owed"',
+                 'entitled to compensation wherever a sum is listed above', 'do not weaken that to "may be"',
+                 "not the passage about when no compensation is owed", "separate sentence"):
+        assert part in rules, part
 
 
 # ---------------------------------------------------------------- one attempt
@@ -161,7 +171,7 @@ def test_the_prompt_without_a_code_is_unchanged():
         "situation:", "leg: outbound", "replacement_flights_offered: yes", "compensation_owed: yes", "passages:",
         f"[P1] {PASSAGES[0].text}", f"[P2] {PASSAGES[1].text}",
     ])
-    expected = PROMPT_BEFORE_DATA + data + PROMPT_AFTER_DATA.format(example=EXAMPLE_ANSWER)
+    expected = PROMPT_BEFORE_DATA + data + PROMPT_AFTER_DATA
     assert prompt() == build_explain_prompt(SITUATION, PASSAGES, None) == expected
     assert "previous answer" not in expected
 

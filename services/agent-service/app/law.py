@@ -78,19 +78,19 @@ def template_text(situation: Situation) -> str:
     # 2. Compensation. The amounts are in the facts block above this text, so none is written here.
     if situation.compensation_owed:
         parts.append(
-            "You may also be owed compensation for each passenger, as listed above (section 6(a)(3), Schedule 1)."
+            "You are also entitled to compensation wherever a sum is listed above (section 6(a)(3), Schedule 1)."
         )
         if situation.has_alternatives:
             parts.append(
-                "No compensation is owed if you were told early enough, or if the replacement flight leaves "
-                "close enough to the original time (section 6(c))."
+                "No compensation is owed if you were told early enough, or if the replacement flight leaves and "
+                "lands close enough to the original times (section 6(c))."
             )
         else:
             parts.append("No compensation is owed if you were told early enough (section 6(c)).")
     elif situation.has_alternatives:
         parts.append(
             "No compensation is owed here (section 6(c)): you were told early enough, or a replacement flight "
-            "leaves close enough to the original time."
+            "leaves and lands close enough to the original times."
         )
     else:
         parts.append("No compensation is owed here (section 6(c)): you were told early enough.")
