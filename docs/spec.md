@@ -33,7 +33,7 @@ flowchart LR
 - **Refund**: before the trip also cancels the return seat and hotel (to keep it, contact us first); on the return: half the ticket.
 - **Abroad** (outbound has departed): alternatives include extra hotel nights; the message lists what is owed while waiting.
 - **Expiry**: a hold ends after 24h, 3h before the alternative departs, or 1h before the delayed flight, whichever is first (checked every 5 min). A late click gets `409`.
-- **Contact email** (with rights and refund when relevant; the refund stays selectable): no valid alternative, expired offers, second disrupted flight, failed choice or hotel change (seat kept), or refund abroad.
+- **Contact email** (with rights and refund when relevant; the refund stays selectable): no valid alternative, expired offers, second disrupted flight, failed choice or hotel change (seat kept), refund abroad, or delay kept (no hotel update).
 
 ## 4. Service architecture
 
@@ -64,7 +64,7 @@ flowchart LR
 | One call per flight picks up to 2 flights per booking by hotel cost: most travelers, then cheapest. No split bookings; first options before seconds | **Agent** |
 | Priority: *stake* (loss without its best flight), size, number; largest-first if it serves more | Code |
 | Message: code writes facts; the agent explains cancellation law | **Agent + RAG** |
-| Guardrail: allowed, no worse than code's plan; no amounts or dates in AI text; real citations | Code |
+| Guardrail: allowed, no worse than code's plan; no amounts, dates or times in AI text | Code |
 
 - **Cost cap**: no offer if hotel + assistance exceeds 2,000 NIS per traveler, or no night is left; refunds are never capped. Priority counts compensation as full or zero.
 - **Legal**: no handling fee on airline cancellations (Supreme Court, 5.10.2026). Compensation follows the alternatives actually held, rechecked at sending. **Half compensation** (§6(b)), per offer, if no §6(c) exemption: an accepted alternative landing at most 2h / 3h / 4h late (up to 2,000 km / 4,500 km / longer).
@@ -110,7 +110,7 @@ flowchart LR
 | OFFER, NOTIFICATION | kind, hold ids, cost, compensation, expires_at; channel, sent_at (append-only) |
 
 Relations: BOOKING → 2 SEGMENT (outbound, return), 0 or 1 HOTEL_STAY, 1 CASE per disrupted flight (a second case only sends the contact email); DISRUPTION → many CASE; CASE → many OFFER, NOTIFICATION.
-`suppliers-sim` owns SEAT_BLOCK, SEAT_HOLD, HOTEL_RESERVATION.
+`suppliers-sim` owns SEAT_BLOCK, SEAT_HOLD, HOTEL_RESERVATION. One schema per service.
 
 ## 8. Cloud architecture
 
@@ -131,8 +131,6 @@ flowchart LR
 
 | Level | What |
 |---|---|
-| Unit | Legal thresholds, half compensation, hotel costs and cap, priority (table-driven); feed normalizer on real dirty rows |
-| Agent | Valid allocation, guardrail rejection, wrong text → template, Bedrock timeout → fallback; 20 eval scenarios scored in Langfuse |
-| API + integration | Endpoints, error shape, duplicate webhook, wrong link or key, seat-hold race, offer expiry, retry with saved plan, saga rollback, refund, contact email after 10 min; after CD, a smoke test sends a `CNL` |
-
-Mocks: LLM, RAGFlow, SES, SQS (`moto`); real Postgres.
+| Unit | Legal rules, half compensation, hotel cap, priority; feed normalizer on real rows. Mocks: LLM, RAGFlow, SES, SQS (`moto`); real Postgres |
+| Agent | Valid allocation, guardrail rejection, bad text → template, Bedrock timeout → fallback; 20 scenarios in Langfuse |
+| API + integration | Endpoints, errors, duplicate webhook, wrong link, seat race, expiry, saved-plan retry, saga rollback, hotel change, refund; after CD, a `CNL` smoke test |
