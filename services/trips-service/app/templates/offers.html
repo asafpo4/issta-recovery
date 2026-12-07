@@ -19,6 +19,7 @@
   <p>Flight {{ a.flight_number }}, {{ a.route }}<br>
      Departs {{ a.departs }} (Israel time)<br>
      Compensation: {{ a.compensation }}</p>
+  {% if a.hotel %}<p>{{ a.hotel }}</p>{% endif %}
   {% if a.held %}
   <p class="muted">Held until {{ a.held_until }} (Israel time)</p>
   {% else %}
@@ -40,6 +41,7 @@
   <h2>Refund</h2>
   <p>Refund: {{ refund.amount }}<br>
      Compensation with the refund: {{ refund.compensation }}</p>
+  {% if refund.hotel %}<p>{{ refund.hotel }}</p>{% endif %}
   <p class="muted">Valid until {{ refund.valid_until }} (Israel time)</p>
   <form method="post" action="/offers/{{ token }}/choose">
     <input type="hidden" name="offer_id" value="{{ refund.id }}">

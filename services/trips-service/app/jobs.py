@@ -37,12 +37,15 @@ READ_DISRUPTION = """
 """
 
 # One row per case. The leg is the segment of this booking on the disrupted flight.
+# LEFT JOIN: a flight-only booking has no hotel stay.
 READ_CASES = """
-    SELECT c.id, c.status, c.booking_id, b.passenger_count, b.package_price, s.leg
+    SELECT c.id, c.status, c.booking_id, b.passenger_count, b.package_price, s.leg,
+           h.check_in, h.check_out, h.nightly_price, h.free_cancel_until
     FROM case_ c
     JOIN disruption d ON d.id = c.disruption_id
     JOIN booking b ON b.id = c.booking_id
     JOIN segment s ON s.booking_id = c.booking_id AND s.flight_id = d.flight_id
+    LEFT JOIN hotel_stay h ON h.booking_id = c.booking_id
     WHERE c.disruption_id = %s
     ORDER BY c.id
 """
@@ -57,6 +60,26 @@ class JobSendError(Exception):
 def utc_text(value: datetime) -> str:
     # One time format for the job: UTC with a Z, never an offset.
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _case_body(case_id, status, booking_id, passenger_count, package_price, leg,
+               check_in, check_out, nightly_price, free_cancel_until) -> dict[str, Any]:
+    body = {
+        "case_id": case_id,
+        "status": status,
+        "booking_id": booking_id,
+        "passenger_count": passenger_count,
+        "package_price": str(package_price),  # text, never a float: money stays exact
+        "leg": leg,
+    }
+    if check_in is not None:  # only a booking with a hotel
+        body["hotel"] = {
+            "check_in": check_in.isoformat(),
+            "check_out": check_out.isoformat(),
+            "nightly_price": str(nightly_price),
+            "free_cancel_until": free_cancel_until.isoformat(),
+        }
+    return body
 
 
 def build_job(conn: psycopg.Connection, disruption_id: int) -> dict[str, Any]:
@@ -78,17 +101,7 @@ def build_job(conn: psycopg.Connection, disruption_id: int) -> dict[str, Any]:
             "scheduled_time": utc_text(scheduled_time),
         },
         "notice_at": utc_text(notice_at),
-        "cases": [
-            {
-                "case_id": case_id,
-                "status": status,
-                "booking_id": booking_id,
-                "passenger_count": passenger_count,
-                "package_price": str(package_price),  # text, never a float: money stays exact
-                "leg": leg,
-            }
-            for case_id, status, booking_id, passenger_count, package_price, leg in cases
-        ],
+        "cases": [_case_body(*row) for row in cases],
     }
     if new_time is not None:  # only a delay: a cancellation job keeps its exact format
         job["new_time"] = utc_text(new_time)

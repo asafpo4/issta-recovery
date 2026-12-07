@@ -14,7 +14,8 @@ the CNL webhook back to this service. Nothing is cancelled by writing to our own
 
 import logging
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from functools import lru_cache
 from urllib.parse import parse_qs
 
@@ -26,6 +27,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.agent import get_agent_client
 from app.config import get_settings
+from app.hotel import LONG_PAST
 from app.internal import get_now
 from app.messages import format_money, format_nis, format_time, route_text
 from app.pages import PAGE_HEADERS, TOKEN_SHAPE, Page, parse_id_field, read_form, render_page
@@ -57,6 +59,7 @@ FAILED = Page(
 
 # The flights the demo can cancel: future outbound legs that are still confirmed, on ACTIVE bookings.
 # The cancel button uses this same query, so a flight that is not in the table cannot be cancelled.
+# The scenario flight (9001, app/scenario.py) is first: it is days ahead, past the row limit of a normal seed.
 # Flights that already left are left out on purpose: the seed creates them (travelers already abroad).
 FLIGHTS_QUERY = """
     SELECT f.id, f.flight_number, f.direction, f.airport_code, f.scheduled_time, SUM(b.passenger_count)
@@ -65,7 +68,7 @@ FLIGHTS_QUERY = """
     JOIN flight f ON f.id = s.flight_id
     WHERE s.leg = 'outbound' AND s.status = 'confirmed' AND b.status = 'ACTIVE' AND f.scheduled_time > %s
     GROUP BY f.id
-    ORDER BY f.scheduled_time, f.flight_number
+    ORDER BY (f.flight_number = '9001') DESC, f.scheduled_time, f.flight_number
     LIMIT %s
 """
 CASES_QUERY = """
@@ -77,13 +80,17 @@ CASES_QUERY = """
     LIMIT %s
 """
 OFFERS_QUERY = """
-    SELECT o.case_id, o.kind, f.flight_number, o.hold_id, o.refund_amount, o.compensation_amount
+    SELECT o.case_id, o.kind, f.flight_number, o.hold_id, o.refund_amount, o.compensation_amount, o.hotel
     FROM offer o
     LEFT JOIN flight f ON f.id = o.flight_id
     WHERE o.case_id = ANY(%s)
     ORDER BY o.id
 """
 NOTIFICATIONS_QUERY = "SELECT case_id, body FROM notification WHERE case_id = ANY(%s) ORDER BY id"
+STAYS_QUERY = """
+    SELECT booking_id, check_in, check_out, nightly_price, free_cancel_until, cancelled
+    FROM hotel_stay WHERE booking_id = ANY(%s)
+"""
 
 
 @lru_cache
@@ -105,10 +112,14 @@ def _days_text(scheduled: datetime, now: datetime) -> str:
     return f"{tenths // 10}.{tenths % 10}"
 
 
-def _offer_text(kind, flight_number, hold_id, refund, compensation) -> str:
+def _offer_text(kind, flight_number, hold_id, refund, compensation, hotel) -> str:
     if kind == "REFUND":
-        return f"REFUND {format_nis(refund)}, compensation {format_money(compensation)}"
-    return f"ALTERNATIVE {flight_number}, hold {hold_id}, compensation {format_money(compensation)}"
+        text = f"REFUND {format_nis(refund)}, compensation {format_money(compensation)}"
+    else:
+        text = f"ALTERNATIVE {flight_number}, hold {hold_id}, compensation {format_money(compensation)}"
+    if hotel is not None:  # the demo page is the only place that shows what the hotel costs Issta
+        text += f", hotel cost to Issta {format_nis(Decimal(hotel['cost']))}"
+    return text
 
 
 def _link(token: str | None, base_url: str) -> str | None:
@@ -136,6 +147,48 @@ def list_flights(conn: psycopg.Connection, now: datetime) -> list[dict]:
     ]
 
 
+def _dates(check_in, check_out) -> str:
+    return f"{check_in:%d-%m} to {check_out:%d-%m}"
+
+
+def _stay_text(check_in, check_out, nightly, free_until, cancelled) -> str:
+    # The stored deadline is the original check-in (free) or about a year before it (non-refundable). A move
+    # changes check_in by days, so the gap to the CURRENT check-in tells the two apart: under half a year is free.
+    gap = check_in - free_until
+    policy = "free cancellation" if gap < LONG_PAST / 2 else "non-refundable"
+    text = f"{_dates(check_in, check_out)}, {format_nis(nightly)} a night, {policy}"
+    return f"{text} (cancelled)" if cancelled else text
+
+
+def reservation_texts(client: httpx2.Client, booking_ids: list[int]) -> dict[int, list[str]] | None:
+    """booking id -> what suppliers-sim has now. None when it cannot be asked: the page still works."""
+    try:
+        response = client.get("/hotel-reservations", params={"booking_id": booking_ids})
+        if response.status_code != 200:
+            return None
+        return {
+            r["booking_id"]: [
+                f"Booked as {_dates(date.fromisoformat(r['original_check_in']), date.fromisoformat(r['original_check_out']))}",
+                f"Now {r['status']} {_dates(date.fromisoformat(r['check_in']), date.fromisoformat(r['check_out']))}"
+                + (", late arrival" if r["late_arrival"] else ""),
+            ]
+            for r in response.json()
+        }
+    except (httpx2.HTTPError, ValueError, KeyError, TypeError):
+        return None
+
+
+def add_reservations(cases: list[dict], client: httpx2.Client) -> None:
+    """Runs after the database read: no transaction is open during the call."""
+    booking_ids = sorted({case["booking_id"] for case in cases if case["has_stay"]})
+    if not booking_ids:
+        return
+    found = reservation_texts(client, booking_ids)
+    for case in cases:
+        if case["has_stay"]:
+            case["hotel"] += ["Reservation not available"] if found is None else found.get(case["booking_id"], [])
+
+
 def load_demo(conn: psycopg.Connection, now: datetime) -> dict:
     """Everything the page shows, read in ONE short read-only transaction (the connection must be idle)."""
     conn.read_only = True
@@ -149,6 +202,10 @@ def load_demo(conn: psycopg.Connection, now: datetime) -> dict:
         notifications: dict[int, list[str]] = {}
         for case_id, body in conn.execute(NOTIFICATIONS_QUERY, (ids,)).fetchall():
             notifications.setdefault(case_id, []).append(body)
+        stays = {
+            booking_id: _stay_text(*rest)
+            for booking_id, *rest in conn.execute(STAYS_QUERY, ([row[2] for row in case_rows],)).fetchall()
+        }
     finally:
         conn.rollback()  # ends the read; nothing was written
     base_url = get_settings().public_base_url
@@ -161,6 +218,8 @@ def load_demo(conn: psycopg.Connection, now: datetime) -> dict:
             "offers": offers.get(case_id, []),
             "notifications": notifications.get(case_id, []),
             "link": _link(token, base_url),
+            "has_stay": booking_id in stays,
+            "hotel": [f"Stay {stays[booking_id]}"] if booking_id in stays else ["flight only"],
         }
         for case_id, status, booking_id, token, flight_number in case_rows
     ]
@@ -172,10 +231,16 @@ def _is_local() -> bool:
 
 
 @router.get("/demo", response_class=HTMLResponse)
-def demo_page(conn: psycopg.Connection = Depends(get_db), now: datetime = Depends(get_now)):
+def demo_page(
+    conn: psycopg.Connection = Depends(get_db),
+    now: datetime = Depends(get_now),
+    client: httpx2.Client = Depends(get_demo_client),
+):
     if not _is_local():
         return render_page(NOT_HERE)
-    return render_page(Page(200, "demo.html", load_demo(conn, now)))
+    context = load_demo(conn, now)
+    add_reservations(context["cases"], client)
+    return render_page(Page(200, "demo.html", context))
 
 
 class CancelFailed(Exception):

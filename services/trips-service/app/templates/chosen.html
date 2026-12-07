@@ -12,15 +12,18 @@
   <p>Flight {{ chosen.flight_number }}, {{ chosen.route }}<br>
      Departs {{ chosen.departs }} (Israel time)<br>
      Compensation: {{ chosen.compensation }}</p>
+  {% if chosen.hotel %}<p>{{ chosen.hotel }}</p>{% endif %}
 </div>
 {% if done %}<p>Your seats are confirmed.</p>{% endif %}
 {% elif chosen %}
 <div class="offer">
   <p>Refund: {{ chosen.amount }}<br>
      Compensation with the refund: {{ chosen.compensation }}</p>
+  {% if chosen.hotel %}<p>{{ chosen.hotel }}</p>{% endif %}
 </div>
 {% if done %}<p>{% if delayed %}Your refund is recorded.{% else %}Your booking is cancelled.{% endif %}</p>{% endif %}
 {% endif %}
+{% if hotel_contact %}<p>{{ hotel_contact }}</p>{% endif %}
 {% if demo_back %}<p><a href="/demo">Back to the demo page</a></p>{% endif %}
 {% if not done and chosen %}
 <p class="muted">Press the button to try again. It is safe to press it more than once.</p>

@@ -18,17 +18,18 @@ for _noisy in ("httpx2", "httpcore"):
 
 CONNECT_TIMEOUT_S = 2  # a stopped agent-service fails in seconds
 WRITE_TIMEOUT_S = 5
-# agent-service makes up to 3 supplier calls (confirm, release, release) of up to 5 s each, so the read
-# timeout must be longer than 15 s. 20 s leaves room for the agent's own work.
-AGENT_READ_TIMEOUT_S = 20
+# agent-service makes up to 4 supplier calls (confirm, release, release, hotel) of up to 5 s each, so the read
+# timeout must be longer than 20 s. 25 s leaves room for the agent's own work.
+AGENT_READ_TIMEOUT_S = 25
 
 
 class AgentError(Exception):
     """agent-service did not finish the choice."""
 
-    def __init__(self, message: str, confirmed: int | None = None):
+    def __init__(self, message: str, confirmed: int | None = None, hotel_done: bool = False):
         super().__init__(message)
-        self.confirmed = confirmed  # the hold that WAS confirmed, when only a release failed
+        self.confirmed = confirmed  # the hold that WAS confirmed, when a later step failed
+        self.hotel_done = hotel_done  # True only when the agent says it got past the hotel step
 
 
 class AgentConflict(AgentError):
@@ -42,6 +43,15 @@ def _confirmed(response: httpx2.Response) -> int | None:
     except (ValueError, KeyError, TypeError):
         return None
     return value if type(value) is int else None
+
+
+def _hotel_done(response: httpx2.Response) -> bool:
+    # "failed_releases" is there only when the saga ran to its end; "hotel_failed" only when the hotel failed.
+    try:
+        details = response.json()["error"]["details"]
+        return "failed_releases" in details and not details.get("hotel_failed")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
 
 
 @lru_cache
@@ -63,9 +73,12 @@ def post_execute(
     confirm_hold_id: int | None,
     release_hold_ids: list[int],
     request_id: str,
+    hotel: dict | None = None,
 ) -> None:
     """Ask agent-service to confirm one hold and release the others. Returns when it answered 200 "done"."""
     body = {"case_id": case_id, "confirm_hold_id": confirm_hold_id, "release_hold_ids": release_hold_ids}
+    if hotel is not None:
+        body["hotel"] = hotel
     try:
         response = client.post(
             "/internal/execute", json=body, headers={"X-Internal-Key": key, "X-Request-ID": request_id}
@@ -77,7 +90,8 @@ def post_execute(
         raise AgentConflict("agent-service answered status 409")
     if response.status_code != 200:
         confirmed = _confirmed(response) if response.status_code == 502 else None
-        raise AgentError(f"agent-service answered status {response.status_code}", confirmed)
+        done = response.status_code == 502 and _hotel_done(response)
+        raise AgentError(f"agent-service answered status {response.status_code}", confirmed, done)
     try:
         done = response.json().get("status") == "done"
     except (ValueError, AttributeError):  # not JSON, or JSON that is not an object

@@ -9,6 +9,10 @@ Every step is safe to repeat (agent-service and suppliers-sim answer 200 again).
   After 3 failed TIMER retries: if the seat was not confirmed the choice fails, and if only releases failed
   (or it is a refund) the case is finished anyway.
 A failed choice is CONTACT with no chosen offer: the refund can still be chosen, no alternative can.
+
+The hotel (step 17.5): the chosen offer holds the wanted reservation, and agent-service sets it after the seat.
+A confirmed seat is never undone because of the hotel: after 3 timer tries the case is DONE and the traveler is
+asked to contact us about the hotel.
 """
 
 import logging
@@ -22,6 +26,7 @@ from app.agent import AgentConflict, AgentError, post_execute
 from app.config import get_settings
 from app.feed import DELAY_5H
 from app.messages import (
+    HOTEL_CONTACT,
     confirmation_text_alternative,
     confirmation_text_refund,
     failed_choice_text,
@@ -31,7 +36,7 @@ from app.messages import (
 log = logging.getLogger(__name__)
 
 PLAN_QUERY = """
-    SELECT c.status, c.chosen_offer_id, o.id, o.kind, o.hold_id
+    SELECT c.status, c.chosen_offer_id, o.id, o.kind, o.hold_id, o.hotel, c.booking_id
     FROM case_ c
     LEFT JOIN offer o ON o.case_id = c.id
     WHERE c.id = %s
@@ -60,10 +65,11 @@ class Plan:
     status: str
     confirm_hold_id: int | None  # the chosen alternative's hold; None for a refund
     release_hold_ids: list[int]  # the holds that are not chosen
+    hotel: dict | None = None  # the wanted reservation; None for a flight-only booking or an older offer
 
     @property
     def needs_agent(self) -> bool:
-        return self.confirm_hold_id is not None or bool(self.release_hold_ids)
+        return self.confirm_hold_id is not None or bool(self.release_hold_ids) or self.hotel is not None
 
 
 def read_plan(conn: psycopg.Connection, case_id: int) -> Plan:
@@ -72,12 +78,17 @@ def read_plan(conn: psycopg.Connection, case_id: int) -> Plan:
     conn.rollback()
     status, chosen_offer_id = rows[0][:2]
     # hold_id is text in the table (we stored str(int)); the agent wants whole numbers.
-    holds = {offer_id: int(hold_id) for _, _, offer_id, kind, hold_id in rows if kind == "ALTERNATIVE"}
+    holds = {offer_id: int(hold_id) for _, _, offer_id, kind, hold_id, _, _ in rows if kind == "ALTERNATIVE"}
     confirm = holds.get(chosen_offer_id)  # None when the chosen offer is the refund
-    return Plan(status, confirm, [hold for offer_id, hold in holds.items() if offer_id != chosen_offer_id])
+    hotel = None
+    for _, _, offer_id, _, _, target, booking_id in rows:
+        if offer_id == chosen_offer_id and target is not None:
+            wanted = ("check_in", "check_out", "late_arrival", "cancelled")
+            hotel = {"booking_id": booking_id, **{name: target[name] for name in wanted}}
+    return Plan(status, confirm, [hold for offer_id, hold in holds.items() if offer_id != chosen_offer_id], hotel)
 
 
-def _complete(conn: psycopg.Connection, case_id: int) -> bool:
+def _complete(conn: psycopg.Connection, case_id: int, hotel_ok: bool) -> bool:
     # The conditional UPDATE takes the row lock. A second request waits, re-checks status = 'CHOSEN', changes
     # nothing, and writes nothing below: one winner, one notification.
     row = conn.execute(
@@ -89,10 +100,10 @@ def _complete(conn: psycopg.Connection, case_id: int) -> bool:
         return True  # another request finished it first
     booking_id, disruption_id, offer_id = row
 
-    kind, flight_id, refund, compensation, number, direction, airport, when, half = conn.execute(
+    kind, flight_id, refund, compensation, number, direction, airport, when, half, hotel = conn.execute(
         """
         SELECT o.kind, o.flight_id, o.refund_amount, o.compensation_amount,
-               f.flight_number, f.direction, f.airport_code, f.scheduled_time, o.half_compensation
+               f.flight_number, f.direction, f.airport_code, f.scheduled_time, o.half_compensation, o.hotel
         FROM offer o LEFT JOIN flight f ON f.id = o.flight_id
         WHERE o.id = %s
         """,
@@ -118,7 +129,8 @@ def _complete(conn: psycopg.Connection, case_id: int) -> bool:
         ).rowcount
         if changed != 1:
             return False
-        text = confirmation_text_alternative(number, direction, airport, when, compensation, half)
+        text = confirmation_text_alternative(number, direction, airport, when, compensation, half,
+                                             hotel if hotel_ok else None)
     else:
         # A refunded traveler does not fly this leg: 'cancelled' also frees its seat in the count of sold seats.
         if not conn.execute(
@@ -134,20 +146,32 @@ def _complete(conn: psycopg.Connection, case_id: int) -> bool:
                 (booking_id,),
             )
         conn.execute("UPDATE booking SET status = 'REFUNDED' WHERE id = %s", (booking_id,))
-        text = confirmation_text_refund(refund, compensation, delayed=disruption_type == DELAY_5H)
+        text = confirmation_text_refund(refund, compensation, delayed=disruption_type == DELAY_5H,
+                                        hotel=hotel if hotel_ok else None)
 
-    conn.execute("INSERT INTO notification (case_id, channel, body) VALUES (%s, 'email', %s)", (case_id, text))
+    bodies = [text]
+    if hotel is not None:
+        if hotel_ok:  # our stay now says what the reservation says
+            conn.execute(
+                "UPDATE hotel_stay SET check_in = %s, check_out = %s, cancelled = %s WHERE booking_id = %s",
+                (hotel["check_in"], hotel["check_out"], hotel["cancelled"], booking_id),
+            )
+        else:
+            conn.execute("UPDATE case_ SET hotel_failed = true WHERE id = %s", (case_id,))
+            bodies.append(HOTEL_CONTACT)
+    for body in bodies:
+        conn.execute("INSERT INTO notification (case_id, channel, body) VALUES (%s, 'email', %s)", (case_id, body))
     return True
 
 
-def complete(conn: psycopg.Connection, case_id: int) -> bool:
+def complete(conn: psycopg.Connection, case_id: int, hotel_ok: bool = True) -> bool:
     """Set the case DONE and write the rest in ONE transaction. True = the case is DONE afterwards.
 
     False = a segment did not match: everything is rolled back, the case stays CHOSEN, the case id is logged.
     The caller passes a connection with no open transaction.
     """
     try:
-        done = _complete(conn, case_id)
+        done = _complete(conn, case_id, hotel_ok)
     except BaseException:
         conn.rollback()
         raise
@@ -174,15 +198,17 @@ def _fail(conn: psycopg.Connection, case_id: int, now: datetime) -> bool:
             CASE_FACTS, (DELAY_5H, case_id)
         ).fetchone()
         refund = conn.execute(
-            "SELECT refund_amount, compensation_amount FROM offer WHERE case_id = %s AND kind = 'REFUND'", (case_id,)
+            "SELECT refund_amount, compensation_amount, hotel FROM offer WHERE case_id = %s AND kind = 'REFUND'",
+            (case_id,),
         ).fetchone()
+        amount, compensation, hotel = refund or (None, None, None)
         link = None
         if refund and token and token_expires_at > now:
             link = f"{get_settings().public_base_url.rstrip('/')}/offers/{token}"
         if delayed and new_time > now:
-            body = failed_delay_choice_text(flight_number, direction, airport_code, new_time, link)
+            body = failed_delay_choice_text(flight_number, direction, airport_code, new_time, link, hotel)
         else:
-            body = failed_choice_text(*(refund if link else (None, None)), link)
+            body = failed_choice_text(*((amount, compensation) if link else (None, None)), link, hotel)
         conn.execute("INSERT INTO notification (case_id, channel, body) VALUES (%s, 'email', %s)", (case_id, body))
     return True
 
@@ -210,6 +236,16 @@ def _count_try(conn: psycopg.Connection, case_id: int) -> int:
     return row[0] if row else 0
 
 
+def _remember_seat(conn: psycopg.Connection, case_id: int) -> None:
+    with conn.transaction():
+        conn.execute("UPDATE case_ SET seat_confirmed = true WHERE id = %s", (case_id,))
+
+
+def _seat_confirmed(conn: psycopg.Connection, case_id: int) -> bool:
+    with conn.transaction():
+        return conn.execute("SELECT seat_confirmed FROM case_ WHERE id = %s", (case_id,)).fetchone()[0]
+
+
 def finish_choice(
     conn: psycopg.Connection, agent: httpx2.Client, key: str, case_id: int, now: datetime, from_timer: bool = False
 ) -> bool:
@@ -219,20 +255,24 @@ def finish_choice(
         return True  # the same choice again: nothing to call, nothing to write
     if plan.status != "CHOSEN":
         return False
+    hotel_ok = True
     if plan.needs_agent:
         try:
-            post_execute(agent, key, case_id, plan.confirm_hold_id, plan.release_hold_ids, f"x{case_id}")
+            post_execute(agent, key, case_id, plan.confirm_hold_id, plan.release_hold_ids, f"x{case_id}", plan.hotel)
         except AgentConflict as exc:
             log.warning("choose case=%s: the choice failed: %s", case_id, exc)
             fail_choice(conn, agent, key, case_id, plan, now)
             return False
         except AgentError as exc:
             log.warning("choose case=%s: agent-service did not finish: %s", case_id, exc)
+            if plan.confirm_hold_id is not None and exc.confirmed == plan.confirm_hold_id:
+                _remember_seat(conn, case_id)  # a later try may not reach the supplier at all
             if not from_timer or _count_try(conn, case_id) < MAX_TIMER_TRIES:
                 return False
-            # The last try. Without a seat to confirm (a refund), or with the seat confirmed, only releases are
-            # left and those holds end by themselves: finish. Otherwise the traveler has no seat.
-            if plan.confirm_hold_id is not None and exc.confirmed != plan.confirm_hold_id:
+            # The last try. Without a seat to confirm (a refund), or with the seat confirmed, finish: holds that
+            # were not released end by themselves. Otherwise the traveler has no seat.
+            if plan.confirm_hold_id is not None and not _seat_confirmed(conn, case_id):
                 fail_choice(conn, agent, key, case_id, plan, now)
                 return False
-    return complete(conn, case_id)
+            hotel_ok = exc.hotel_done
+    return complete(conn, case_id, hotel_ok)

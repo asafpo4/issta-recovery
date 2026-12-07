@@ -7,7 +7,7 @@ delivers it again (see consumer.py).
 """
 
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Literal
 
@@ -43,6 +43,21 @@ MoneyText = Annotated[Decimal, PlainSerializer(_money_text, return_type=str)]
 TimeText = Annotated[UtcDateTime, PlainSerializer(_utc_text, return_type=str)]  # a time that is not UTC is refused
 
 
+class HotelPayload(BaseModel):
+    """What an offer does to the hotel: trips-service stores it with the offer."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    check_in: date  # the wanted reservation
+    check_out: date
+    late_arrival: bool
+    cancelled: bool
+    nights_lost: int  # paid nights that will not be used
+    extra_nights: int
+    returned: MoneyText  # to the traveler, for the nights not used
+    cost: MoneyText  # to Issta; the traveler never sees it
+
+
 class AlternativePayload(BaseModel):
     """One held alternative: the body trips-service's AlternativeOffer expects."""
 
@@ -57,6 +72,7 @@ class AlternativePayload(BaseModel):
     compensation_amount: MoneyText
     expires_at: TimeText
     half_compensation: bool = False  # section 6(b); sent only when True
+    hotel: HotelPayload | None = None  # None: flight only
 
 
 class RefundPayload(BaseModel):
@@ -67,6 +83,7 @@ class RefundPayload(BaseModel):
     kind: Literal["REFUND"] = "REFUND"
     refund_amount: MoneyText
     compensation_amount: MoneyText
+    hotel: HotelPayload | None = None
 
 
 Offer = AlternativePayload | RefundPayload
@@ -144,6 +161,8 @@ def post_offers(
     for offer in body["offers"]:
         if offer.get("half_compensation") is False:
             del offer["half_compensation"]
+        if offer.get("hotel") is None:
+            offer.pop("hotel", None)
     if explanation is not None:
         body["explanation"] = explanation
     headers = {"X-Internal-Key": key, "X-Request-ID": request_id}

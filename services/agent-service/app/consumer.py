@@ -24,8 +24,8 @@ logger = logging.getLogger(__name__)
 WAIT_SECONDS = 5  # the long poll. stop() waits at most this long, so keep it short
 # How long a received message is hidden from other receivers. If the handler takes longer,
 # the message comes back and is handled twice (the idempotency key covers that, built later).
-# 120 s since PR 7 (the explanation calls). The dead-letter queue (PR 10.4) moves a job after 3 receives.
-VISIBILITY_TIMEOUT_SECONDS = 120  # a job with the model path (allocation + explanations) can take about 87 s
+# 150 s since the allocation retry (step 17): it adds one model call. The dead-letter queue (PR 10.4) moves a job after 3 receives.
+VISIBILITY_TIMEOUT_SECONDS = 150  # a job with the model path (allocation, its retry, explanations): about 118 s
 RETRY_DELAY_SECONDS = 10  # the pause after a queue error
 
 Handler = Callable[[Job], None]

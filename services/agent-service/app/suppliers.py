@@ -181,3 +181,13 @@ def confirm_hold(client: httpx2.Client, hold_id: int, case_id: str, request_id: 
 def release_hold(client: httpx2.Client, hold_id: int, case_id: str, request_id: str) -> Hold:
     """The hold is not needed: its seats are free again. 200 again for a hold that is already RELEASED."""
     return _finish_hold(client, hold_id, case_id, "release", "RELEASED", request_id)
+
+
+def set_reservation(client: httpx2.Client, booking_id: int, state: dict, request_id: str) -> None:
+    """Set the hotel reservation of a booking to this state. The same state again changes nothing."""
+    try:
+        response = client.put(f"/hotel-reservations/{booking_id}", json=state, headers={"X-Request-ID": request_id})
+    except httpx2.HTTPError as exc:
+        raise SupplierError(f"suppliers-sim did not answer ({type(exc).__name__})") from None
+    if response.status_code != 200:
+        raise SupplierError(f"suppliers-sim answered status {response.status_code}")

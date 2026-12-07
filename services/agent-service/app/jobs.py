@@ -4,6 +4,7 @@ The consumer parses every message into these models. Anything that does not fit 
 unknown fields, an unknown version or type, a time that is not UTC, a price that is not text.
 """
 
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Literal
 
@@ -54,6 +55,21 @@ class Flight(_Strict):
     scheduled_time: UtcDateTime
 
 
+class HotelStay(_Strict):
+    """The hotel stay of one booking. After free_cancel_until, dropped nights cost one night."""
+
+    check_in: date
+    check_out: date
+    nightly_price: Price  # the whole booking
+    free_cancel_until: date
+
+    @model_validator(mode="after")
+    def at_least_one_night(self):
+        if self.check_out <= self.check_in:
+            raise ValueError("check_out must be after check_in")
+        return self
+
+
 class CaseInfo(_Strict):
     case_id: int
     status: Literal["OPEN", "CONTACT"]
@@ -61,6 +77,7 @@ class CaseInfo(_Strict):
     passenger_count: Annotated[int, Field(ge=1)]
     package_price: Price
     leg: Literal["outbound", "return"]
+    hotel: HotelStay | None = None  # None: flight only (also jobs made before hotels existed)
 
 
 class Job(_Strict):

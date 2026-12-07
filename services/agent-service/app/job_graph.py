@@ -41,7 +41,7 @@ import httpx2
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
-from app.allocation import allocate, build_problem
+from app.allocation import FlightKey, allocate, build_problem
 from app.allocation_choice import AllocationChoice, choose_allocation
 from app.candidates import fetch_nearby_blocks, find_candidates
 from app.explain import Draft, explain_once
@@ -51,17 +51,28 @@ from app.jobs import CaseInfo, Job
 from app.law import Passage, Situation, situation_of, template_text
 from app.llm import LlmClient, LlmError
 from app.llm_allocation import facts_from_ranked
+from app.priority import add_costs, case_facts, hotel_outcome, sort_by_cost, stake
 from app.rag import MAX_PASSAGES, FileRetriever, LawRetriever, RagError
 from app.ranking import RankedCandidate, rank_candidates
 from app.rules.amounts import AmountsNotFound, AmountsTable
 from app.rules.cancellation import CancellationAmounts, cancellation_amounts
 from app.rules.delay import delay_amounts
 from app.rules.distances import DistanceTable, UnknownAirport
+from app.rules.hotel import HotelOutcome, outcome_for_flight, outcome_for_refund, within_cap
 from app.rules.tiers import distance_tier
 from app.saved_plan import SavedPlan
 from app.suppliers import SeatBlock, hold_seats
 from app.tracing import NULL_TRACER, Tracer
-from app.trips import AlternativePayload, Offer, RefundPayload, TripsError, get_plan, post_offers, save_plan
+from app.trips import (
+    AlternativePayload,
+    HotelPayload,
+    Offer,
+    RefundPayload,
+    TripsError,
+    get_plan,
+    post_offers,
+    save_plan,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +109,31 @@ def search_query(situation: Situation) -> str:
     return "; ".join(parts)
 
 
+def hotel_allows(job: Job, case: CaseInfo, candidate: RankedCandidate) -> bool:
+    """False when this flight leaves no hotel night, or its repair expenses are above the cap. A flight-only
+    booking has no hotel to check. Judged at the notice time, so a retry gives the same answer."""
+    if case.hotel is None:
+        return True
+    outcome = outcome_for_flight(
+        case.hotel, case.leg, candidate.block.scheduled_time, job.flight.scheduled_time, job.notice_at
+    )
+    return outcome is not None and within_cap(outcome, case.passenger_count)
+
+
+def hotel_outcomes(job: Job, cases: list[CaseInfo], ranked: dict) -> dict:
+    """(case id, flight) -> what that flight does to the hotel, for the cases that have one."""
+    outcomes = {}
+    for case in cases:
+        for candidate in ranked[case.case_id]:
+            outcome = hotel_outcome(job, case, candidate)
+            if outcome is not None:
+                block = candidate.block
+                flight = FlightKey(flight_number=block.flight_number, direction=block.direction,
+                                   scheduled_time=block.scheduled_time)
+                outcomes[(case.case_id, flight)] = outcome
+    return outcomes
+
+
 def alternative_offers(held: CaseHolds) -> list[Offer]:
     return [
         AlternativePayload(
@@ -111,6 +147,33 @@ def alternative_offers(held: CaseHolds) -> list[Offer]:
             expires_at=option.expires_at,
         )
         for option in held.options
+    ]
+
+
+def hotel_payload(case: CaseInfo, outcome: HotelOutcome) -> HotelPayload:
+    return HotelPayload(
+        check_in=outcome.check_in,
+        check_out=outcome.check_out,
+        late_arrival=outcome.late_arrival,
+        cancelled=outcome.cancelled,
+        nights_lost=outcome.nights_lost,
+        extra_nights=outcome.extra_nights,
+        # The traveler gets back what they paid for a night they do not use, also when Issta pays no penalty.
+        returned=case.hotel.nightly_price * outcome.nights_lost,
+        cost=outcome.cost,
+    )
+
+
+def with_hotel(job: Job, case: CaseInfo, offers: list[Offer], held: CaseHolds) -> list[Offer]:
+    """The same offers, each with what it does to the hotel. offers is case_offers(): the held options in
+    their order, then the refund. A flight-only booking is left as it is."""
+    if case.hotel is None:
+        return offers
+    outcomes = [hotel_outcome(job, case, option.candidate) for option in held.options]
+    outcomes.append(outcome_for_refund(case.hotel, case.leg, job.notice_at))
+    return [
+        offer.model_copy(update={"hotel": hotel_payload(case, outcome)})
+        for offer, outcome in zip(offers, outcomes, strict=True)
     ]
 
 
@@ -253,7 +316,11 @@ def build_graph(deps: JobGraphDeps):
                          ranked=state["ranked"])
         stored = save_plan(deps.trips_client, deps.internal_key, job.disruption_id, plan.model_dump(mode="json"),
                            f"d{job.disruption_id}-plan")
-        return from_plan(parse_plan(stored), state["open_cases"])
+        saved = from_plan(parse_plan(stored), state["open_cases"])
+        # The stored plan has no costs. When it is our own allocation, keep our choice: the trace needs its totals.
+        if saved["choice"].allocation == choice.allocation:
+            saved["choice"] = choice
+        return saved
 
     def compute_amounts(state: JobState) -> JobState:
         # The refund and compensation amounts need the distance tier. If the airport or the year is unknown the
@@ -291,30 +358,34 @@ def build_graph(deps: JobGraphDeps):
         return {"blocks": fetch_nearby_blocks(deps.suppliers_client, state["job"].flight, state["now"])}
 
     def rank(state: JobState) -> JobState:
-        # The legal rules, in code: which flights may be offered to each case, and in what order.
+        # The legal and hotel rules, in code: which flights may be offered to each case, and in what order.
         job, now = state["job"], state["now"]
-        ranked = {
-            c.case_id: rank_candidates(
+        ranked = {}
+        for c in state["open_cases"]:
+            found = rank_candidates(
                 job.flight,
                 find_candidates(job.flight, c.passenger_count, state["blocks"], now),
                 state["amounts"][c.case_id],
             )
-            for c in state["open_cases"]
-        }
+            allowed = [candidate for candidate in found if hotel_allows(job, c, candidate)]
+            ranked[c.case_id] = sort_by_cost(job, c, allowed)
         return {"ranked": ranked}
 
     def choose(state: JobState) -> JobState:
         # The AI step. The model only CHOOSES among the candidates the rules approved; choose_allocation checks
         # its answer in code and falls back to allocate() when anything is wrong. build_problem failing is a
         # bug in our data, not a model failure: it leaves the node, as it always did.
-        problem = build_problem(state["open_cases"], state["ranked"])
+        job, cases, ranked, amounts = state["job"], state["open_cases"], state["ranked"], state["amounts"]
+        stakes = {c.case_id: stake(job, c, ranked[c.case_id], amounts[c.case_id]) for c in cases}
+        problem = build_problem(cases, ranked, stakes)
         try:
-            facts = facts_from_ranked(state["ranked"])
+            facts = add_costs(facts_from_ranked(ranked), ranked, hotel_outcomes(job, cases, ranked))
         except ValueError:
             # The facts for the prompt cannot be made: that is a failure of the model path, not of the job.
             choice = AllocationChoice(allocation=allocate(problem), source="fallback", reason="prompt_error")
         else:
-            choice = choose_allocation(problem, facts, deps.llm)
+            bookings = {c.case_id: case_facts(job, c, amounts[c.case_id]) for c in cases}
+            choice = choose_allocation(problem, facts, deps.llm, bookings)
         # Only the source and the reason code: never the prompt, the answer or a flight.
         logger.info("allocation source=%s reason=%s", choice.source, choice.reason or "none")
         return {"choice": choice}
@@ -333,7 +404,8 @@ def build_graph(deps: JobGraphDeps):
         explanations = state.get("explanations", {})
         for held in state["held"].cases:  # sorted by case id
             case = by_id[held.case_id]
-            post(state["job"], case, case_offers(case, state["amounts"][case.case_id], held),
+            offers = case_offers(case, state["amounts"][case.case_id], held)
+            post(state["job"], case, with_hotel(state["job"], case, offers, held),
                  explanations.get(case.case_id))
         logger.info("job done: disruption %s, %s holds", state["job"].disruption_id,
                     sum(len(h.options) for h in state["held"].cases))

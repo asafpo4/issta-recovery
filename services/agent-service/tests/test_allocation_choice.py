@@ -95,11 +95,11 @@ def test_a_good_model_answer_is_used():
 
 
 def test_a_different_answer_with_the_same_coverage_is_used():
-    # Both cases take F1 (6 seats, 4 + 2), and case 12 has no second option. Legal, and it covers 6 passengers,
+    # Case 11 takes F1 and case 12 takes F2 (the code then adds F1 as its second). Legal, and it covers 6 passengers,
     # the same as allocate(), so it is used. Its text differs from allocate()'s answer, and that is the point.
     problem = example_problem()
 
-    choice, _ = choose(problem, '{"cases":[{"case_id":11,"options":["F1"]},{"case_id":12,"options":["F1"]}]}')
+    choice, _ = choose(problem, '{"cases":[{"case_id":11,"options":["F1"]},{"case_id":12,"options":["F2"]}]}')
 
     assert choice.source == "model"
     assert choice.allocation != allocate(problem)
@@ -272,14 +272,14 @@ def test_no_cases_means_no_model_call():
     assert llm.prompts == []
 
 
-def test_a_bad_answer_is_not_asked_again():
+def test_a_bad_answer_is_asked_again_only_once():
     problem = example_problem()
-    llm = FakeLlm(["not json", VALID_EXAMPLE])  # the second answer would be good, but it is never asked
+    llm = FakeLlm(["not json", "not json", VALID_EXAMPLE])  # the third answer would be good, but is never asked
 
     choice = choose_allocation(problem, facts_for(problem), llm)
 
     assert choice.reason == "parse_error"
-    assert len(llm.prompts) == 1
+    assert len(llm.prompts) == 2
 
 
 def test_the_fallback_equals_allocate_for_every_reason():
@@ -318,6 +318,7 @@ def test_the_reason_codes_are_the_agreed_list():
         "parse_error",
         "check_failed",
         "worse_coverage",
+        "worse_cost",
         "no_cases",
         "unexpected",
     )

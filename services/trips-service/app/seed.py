@@ -18,6 +18,7 @@ import psycopg
 
 from app.config import SERVICE_DIR, get_settings
 from app.db import connect, init_schema
+from app.hotel import HotelError, ensure_hotel_stays, send_reservations
 from app.weekly import ISRAEL, DatedFlight, WeeklyTable, load_weekly_table
 
 # Issta holds about 10% of a narrow-body plane (about 180 seats): a block of 20 seats.
@@ -335,13 +336,16 @@ def main() -> None:
         with connect() as conn, httpx2.Client(timeout=30) as client:
             init_schema(conn)
             result = seed(conn, table, datetime.now(ISRAEL), params, settings.suppliers_url, client)
-    except SupplierError as exc:
+            conn.commit()  # end the last read, so the next blocks are real transactions
+            ensure_hotel_stays(conn)
+            reservations = send_reservations(conn, settings.suppliers_url, client)
+    except (SupplierError, HotelError) as exc:
         # The bookings are already stored; run the seed again once suppliers-sim is up.
         raise SystemExit(f"Seed stopped: {exc}\nThe bookings are saved. Run the seed again; it is safe.")
     print(
         f"Seeded {result.flights} outbound flights: {result.bookings} bookings, "
         f"{result.passengers} passengers (horizon {params.horizon_days} days, cap {params.cap}). "
-        f"Seat blocks sent: {result.blocks_sent}."
+        f"Seat blocks sent: {result.blocks_sent}. Hotel reservations sent: {reservations}."
     )
 
 

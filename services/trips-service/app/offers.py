@@ -5,11 +5,12 @@ only stores what it is given. It decides the case status, the token and the noti
 """
 
 import secrets
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal
 
 import psycopg
+from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 from app.feed import DELAY_5H
@@ -52,6 +53,23 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class HotelChange(_Strict):
+    """What an offer does to the hotel. check_in to cancelled is the wanted reservation."""
+
+    check_in: date
+    check_out: date
+    late_arrival: bool = Field(strict=True)
+    cancelled: bool = Field(strict=True)
+    nights_lost: int = Field(strict=True, ge=0)
+    extra_nights: int = Field(strict=True, ge=0)
+    returned: Money  # to the traveler
+    cost: Money  # to Issta: shown on the demo page only
+
+
+def _jsonb(hotel: HotelChange | None) -> Jsonb | None:
+    return None if hotel is None else Jsonb(hotel.model_dump(mode="json"))
+
+
 class AlternativeOffer(_Strict):
     kind: Literal["ALTERNATIVE"]
     flight_number: str = Field(min_length=1)
@@ -62,6 +80,7 @@ class AlternativeOffer(_Strict):
     compensation_amount: Money
     expires_at: AwareDatetime
     half_compensation: bool = Field(False, strict=True)  # section 6(b)
+    hotel: HotelChange | None = None
 
     _utc = field_validator("scheduled_time", "expires_at")(_must_be_utc)
 
@@ -70,6 +89,7 @@ class RefundOffer(_Strict):
     kind: Literal["REFUND"]
     refund_amount: Money
     compensation_amount: Money  # no expires_at: trips-service sets it to the token expiry
+    hotel: HotelChange | None = None
 
 
 Offer = Annotated[AlternativeOffer | RefundOffer, Field(discriminator="kind")]
@@ -191,19 +211,20 @@ def _store(
     for offer in alternatives:
         conn.execute(
             """
-            INSERT INTO offer (case_id, kind, flight_id, hold_id, compensation_amount, expires_at, half_compensation)
-            VALUES (%s, 'ALTERNATIVE', %s, %s, %s, %s, %s)
+            INSERT INTO offer (case_id, kind, flight_id, hold_id, compensation_amount, expires_at, half_compensation,
+                               hotel)
+            VALUES (%s, 'ALTERNATIVE', %s, %s, %s, %s, %s, %s)
             """,
             (case_id, _flight_id(conn, offer), str(offer.hold_id), offer.compensation_amount, offer.expires_at,
-             offer.half_compensation),
+             offer.half_compensation, _jsonb(offer.hotel)),
         )
     if refund:
         conn.execute(
             """
-            INSERT INTO offer (case_id, kind, refund_amount, compensation_amount, expires_at)
-            VALUES (%s, 'REFUND', %s, %s, %s)
+            INSERT INTO offer (case_id, kind, refund_amount, compensation_amount, expires_at, hotel)
+            VALUES (%s, 'REFUND', %s, %s, %s, %s)
             """,
-            (case_id, refund.refund_amount, refund.compensation_amount, token_expires_at),
+            (case_id, refund.refund_amount, refund.compensation_amount, token_expires_at, _jsonb(refund.hotel)),
         )
     conn.execute(
         "UPDATE case_ SET status = %s, token = %s, token_expires_at = %s, explanation = %s WHERE id = %s",

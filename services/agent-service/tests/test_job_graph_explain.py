@@ -23,7 +23,7 @@ from app.rules.amounts import load_amounts
 from app.rules.distances import load_distances
 from test_handler import KEY, NOW, FakeSuppliers, FakeTrips, case, job, real_blocks, real_job
 
-ALLOCATION = "not an allocation"  # the first model call of every job: parse_error, so the fallback allocation is used
+ALLOCATION = LlmError("other")  # the first model call of every job fails (not retried): the fallback allocation is used
 PASSAGES = [
     Passage("6(a)(2)", "A passenger whose flight was cancelled may choose a refund or a replacement flight."),
     Passage("6(c)", "No compensation is owed when the passenger was told long enough before the flight."),
@@ -120,11 +120,11 @@ def test_bad_text_twice_gives_the_template_with_two_calls_and_no_third(settings)
 
 
 def test_an_always_bad_model_makes_at_most_two_calls_per_situation(settings):
-    llm = FakeLlm(BAD)  # the allocation gets it too: not JSON, so the fallback is used
+    llm = FakeLlm(BAD)  # the allocation gets it too, twice: not JSON, so the fallback is used
 
     trips = run(settings, llm, FakeRetriever(PASSAGES))  # the real job: two situations (outbound and return)
 
-    assert len(llm.prompts) == 1 + 2 * 2
+    assert len(llm.prompts) == 2 + 2 * 2
     assert explanation(trips, 1) == template_text(OUTBOUND) and explanation(trips, 2) == template_text(RETURN)
 
 

@@ -4,7 +4,8 @@ Spec line 33: "a hold ends after 24h, 3h before the alternative departs ... whic
 Spec line 94: "Hold conflict: Next candidate, plan updated; if none: refund plus contact email".
 Spec line 77: "Up to 2 held alternatives". Spec line 62: "all get a first option before any gets a second".
 
-Holds are made in the order of order_cases (passenger count large to small, then case id): pass 1 holds
+Holds are made in the order of the plan (CaseAllocation.turn, else passenger count large to small, then case
+id): pass 1 holds
 the planned FIRST option of every case, pass 2 the planned SECOND option of every case.
 
 A conflict (the hold function answers None, a 409) takes the NEXT candidate of the same case: the next
@@ -118,7 +119,8 @@ def hold_allocation(
     check_utc(now, "now")
     planned = _check_input(allocation, cases, ranked)
     held: dict[int, list[HeldOption]] = {case.case_id: [] for case in cases}
-    ordered = order_cases(cases)
+    turns = {entry.case_id: entry.turn for entry in allocation.cases}
+    ordered = sorted(order_cases(cases), key=lambda case: turns[case.case_id])  # stable: turn 0 keeps size order
 
     for slot in range(MAX_OPTIONS):  # slot 0 = all first options, slot 1 = all second options
         for case in ordered:

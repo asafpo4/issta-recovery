@@ -123,3 +123,25 @@ CREATE TABLE IF NOT EXISTS notification (
     body    text        NOT NULL,
     sent_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Step 17.1: the hotel stay of a booking (invented data). A booking has 0 or 1 stay (0 = flight only).
+-- Free cancellation lasts until free_cancel_until; a non-refundable stay has a date long past. After that
+-- date, dropped nights cost one night (the first), however many they are.
+CREATE TABLE IF NOT EXISTS hotel_stay (
+    booking_id        bigint        PRIMARY KEY REFERENCES booking (id),
+    check_in          date          NOT NULL,
+    check_out         date          NOT NULL,
+    nightly_price     numeric(10,2) NOT NULL CHECK (nightly_price > 0),
+    price_paid        numeric(10,2) NOT NULL CHECK (price_paid > 0),
+    free_cancel_until date          NOT NULL,
+    CHECK (check_out > check_in)
+);
+
+-- Step 17.4: what this offer does to the hotel (written by agent-service). NULL: flight only, or an older offer.
+ALTER TABLE offer ADD COLUMN IF NOT EXISTS hotel jsonb;
+
+-- Step 17.5. A cancelled stay is kept, marked. seat_confirmed: a choice whose seat is already confirmed is
+-- never undone. hotel_failed: the choice ended but the hotel was not changed (the page says to contact us).
+ALTER TABLE hotel_stay ADD COLUMN IF NOT EXISTS cancelled boolean NOT NULL DEFAULT false;
+ALTER TABLE case_ ADD COLUMN IF NOT EXISTS seat_confirmed boolean NOT NULL DEFAULT false;
+ALTER TABLE case_ ADD COLUMN IF NOT EXISTS hotel_failed boolean NOT NULL DEFAULT false;
