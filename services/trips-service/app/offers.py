@@ -14,6 +14,7 @@ from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Fiel
 
 from app.messages import notification_text
 
+MAX_EXPLANATION_CHARS = 1500
 REFUND_ONLY_TOKEN_LIFETIME = timedelta(hours=24)  # a refund-only case has no hold, so no hold expiry to follow
 
 
@@ -72,6 +73,17 @@ Offer = Annotated[AlternativeOffer | RefundOffer, Field(discriminator="kind")]
 
 class OffersBody(_Strict):
     offers: list[Offer]
+    # The rights text (step 7.6), written by agent-service. It is plain text for people: a heading line and a paragraph.
+    explanation: str | None = Field(None, min_length=1, max_length=MAX_EXPLANATION_CHARS)
+
+    @field_validator("explanation")
+    @classmethod
+    def explanation_is_plain_ascii_text(cls, value: str | None) -> str | None:
+        # Printable ASCII and newline only: no markup (< >), no other control character, no other alphabet.
+        # The page escapes it anyway; this keeps it out of the database and the notification too.
+        if value is not None and (any(not (" " <= c <= "~" or c == "\n") for c in value) or "<" in value or ">" in value):
+            raise ValueError("must be plain ASCII text without < or >")
+        return value
 
     @model_validator(mode="after")
     def check_the_list(self):
@@ -84,6 +96,8 @@ class OffersBody(_Strict):
         flights = {(o.flight_number, o.direction, o.scheduled_time) for o in alternatives}
         if len(flights) != len(alternatives):
             raise ValueError("the alternatives must be on different flights")
+        if self.explanation is not None and not self.offers:
+            raise ValueError("an explanation needs at least one offer")
         return self
 
 
@@ -121,7 +135,9 @@ def _flight_id(conn: psycopg.Connection, offer: AlternativeOffer) -> int:
     ).fetchone()[0]
 
 
-def _store(conn: psycopg.Connection, case_id: int, offers: list, now: datetime, base_url: str) -> StoreResult:
+def _store(
+    conn: psycopg.Connection, case_id: int, offers: list, now: datetime, base_url: str, explanation: str | None
+) -> StoreResult:
     # 1. The case row is locked until the end: a second call for the same case waits here, then sees the notification.
     row = conn.execute("SELECT status FROM case_ WHERE id = %s FOR UPDATE", (case_id,)).fetchone()
     if row is None:
@@ -145,6 +161,8 @@ def _store(conn: psycopg.Connection, case_id: int, offers: list, now: datetime, 
     elif refund:
         token, token_expires_at = secrets.token_urlsafe(32), now + REFUND_ONLY_TOKEN_LIFETIME
     new_status = "OFFERED" if alternatives else "CONTACT"
+    if not offers:
+        explanation = None  # no offers: the traveler is asked to contact a representative and there is no rights block
 
     # 4. The writes.
     for offer in alternatives:
@@ -164,25 +182,27 @@ def _store(conn: psycopg.Connection, case_id: int, offers: list, now: datetime, 
             (case_id, refund.refund_amount, refund.compensation_amount, token_expires_at),
         )
     conn.execute(
-        "UPDATE case_ SET status = %s, token = %s, token_expires_at = %s WHERE id = %s",
-        (new_status, token, token_expires_at, case_id),
+        "UPDATE case_ SET status = %s, token = %s, token_expires_at = %s, explanation = %s WHERE id = %s",
+        (new_status, token, token_expires_at, explanation, case_id),
     )
     link = f"{base_url.rstrip('/')}/offers/{token}" if token else None
     conn.execute(
         "INSERT INTO notification (case_id, channel, body) VALUES (%s, 'email', %s)",
-        (case_id, notification_text(alternatives, refund, link)),
+        (case_id, notification_text(alternatives, refund, link, explanation)),
     )
     return StoreResult(status="stored", case_status=new_status)
 
 
-def store_offers(conn: psycopg.Connection, case_id: int, offers: list, now: datetime, base_url: str) -> StoreResult:
-    """Store the offers of one case in ONE transaction. Raises CaseNotFound, CaseConflict or OfferExpired.
+def store_offers(
+    conn: psycopg.Connection, case_id: int, offers: list, now: datetime, base_url: str, explanation: str | None = None
+) -> StoreResult:
+    """Store the offers of one case, and its explanation, in ONE transaction. Raises CaseNotFound, CaseConflict or OfferExpired.
 
     "stored" is committed. "duplicate" and every error roll back, so the lock is released and nothing is written.
     The caller must pass a connection with no open transaction.
     """
     try:
-        result = _store(conn, case_id, offers, now, base_url)
+        result = _store(conn, case_id, offers, now, base_url, explanation)
     except BaseException:
         conn.rollback()
         raise

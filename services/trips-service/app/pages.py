@@ -48,7 +48,7 @@ PAGE_HEADERS = {
 PAGE_QUERY = """
     SELECT c.status, c.token_expires_at, c.chosen_offer_id, b.status,
            o.id, o.kind, f.flight_number, f.direction, f.airport_code, f.scheduled_time,
-           o.refund_amount, o.compensation_amount, o.expires_at
+           o.refund_amount, o.compensation_amount, o.expires_at, c.explanation
     FROM case_ c
     JOIN booking b ON b.id = c.booking_id
     LEFT JOIN offer o ON o.case_id = c.id
@@ -80,7 +80,7 @@ HOLD_ENDED = Page(
 
 def _offer_view(row, now: datetime) -> dict:
     """One offer row as plain text for the template. Times are Israel time, money has two decimals."""
-    _, _, _, _, offer_id, kind, number, direction, airport, scheduled, refund, compensation, expires = row
+    _, _, _, _, offer_id, kind, number, direction, airport, scheduled, refund, compensation, expires, _ = row
     if kind == "REFUND":
         return {
             "id": offer_id,
@@ -136,6 +136,7 @@ def build_page(conn: psycopg.Connection, token: str, now: datetime) -> Page:
             "token": token,
             "alternatives": [o for o in offers if o["kind"] == "ALTERNATIVE"],
             "refund": next((o for o in offers if o["kind"] == "REFUND"), None),
+            "explanation": rows[0][13],  # the rights text of the case, or None. The template escapes it.
         },
     )
 

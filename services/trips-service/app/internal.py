@@ -36,7 +36,7 @@ def post_case_offers(
     now: datetime = Depends(get_now),
 ) -> JSONResponse:
     try:
-        result = store_offers(conn, case_id, body.offers, now, get_settings().public_base_url)
+        result = store_offers(conn, case_id, body.offers, now, get_settings().public_base_url, body.explanation)
     except CaseNotFound:
         raise HTTPException(status_code=404, detail="Case not found") from None
     except CaseConflict:

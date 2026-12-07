@@ -167,3 +167,19 @@ def test_the_client_has_the_base_url_short_timeouts_and_no_redirects(settings):
     assert client.timeout.connect == CONNECT_TIMEOUT_S == 2
     assert client.timeout.read == READ_TIMEOUT_S == 5
     assert client.follow_redirects is False
+
+
+# ---------------------------------------------------------------- the explanation (PR 7.7)
+def test_the_explanation_key_is_in_the_body_only_when_there_is_one():
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx2.Response(201, json={"status": "stored", "case_status": "OFFERED"})
+
+    post_offers(client_with(handler), KEY, 7, [refund()], "d3-c7")
+    post_offers(client_with(handler), KEY, 7, [refund()], "d3-c7", None)
+    post_offers(client_with(handler), KEY, 7, [refund()], "d3-c7", "About your rights\nText.")
+
+    assert "explanation" not in seen[0] and "explanation" not in seen[1]
+    assert seen[2]["explanation"] == "About your rights\nText." and seen[2]["offers"] == seen[0]["offers"]

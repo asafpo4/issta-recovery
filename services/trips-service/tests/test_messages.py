@@ -84,3 +84,49 @@ def test_the_text_has_no_traveler_name_or_email():
     text = notification_text([alt()], refund(), LINK)
 
     assert "Test Traveler" not in text and "@" not in text
+
+
+# ---------------------------------------------------------------- the explanation (step 7.6)
+RIGHTS = "About your rights\nYou may choose a refund or a replacement flight (section 6(a)(2))."
+
+
+def test_without_an_explanation_every_text_is_exactly_as_before():
+    assert notification_text([alt()], refund(), LINK) == notification_text([alt()], refund(), LINK, None)
+    assert notification_text([], refund(), LINK) == notification_text([], refund(), LINK, None)
+    assert notification_text([], None, None) == notification_text([], None, None, None)
+
+
+def test_the_rights_block_is_after_the_facts_and_before_the_link_with_alternatives():
+    text = notification_text([alt()], refund(), LINK, RIGHTS)
+
+    assert text == (
+        "Your flight was cancelled.\n"
+        "We are holding these alternatives for you:\n"
+        "- Flight 6H563, Ben Gurion to ATH, 2026-12-03 12:00 (Israel time). "
+        "Compensation: none owed. Held until 2026-12-03 09:00.\n"
+        "Refund: 1,840.00 NIS. Compensation with the refund: 3,060.00 NIS.\n"
+        "\n"
+        "About your rights\n"
+        "You may choose a refund or a replacement flight (section 6(a)(2)).\n"
+        "\n"
+        f"Choose here: {LINK}"
+    )
+
+
+def test_the_rights_block_is_after_the_facts_and_before_the_link_with_a_refund_only():
+    text = notification_text([], refund(), LINK, RIGHTS)
+
+    assert text == (
+        "Your flight was cancelled.\n"
+        "We could not find an alternative flight for you. Please contact an Issta representative.\n"
+        "Refund: 1,840.00 NIS. Compensation with the refund: 3,060.00 NIS.\n"
+        "\n"
+        "About your rights\n"
+        "You may choose a refund or a replacement flight (section 6(a)(2)).\n"
+        "\n"
+        f"You can choose the refund here: {LINK}"
+    )
+
+
+def test_with_no_offers_there_is_no_link_and_no_explanation():
+    assert notification_text([], None, None, RIGHTS) == notification_text([], None, None)

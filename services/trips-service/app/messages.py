@@ -53,21 +53,30 @@ def _refund_line(refund: RefundOffer) -> str:
     )
 
 
-def notification_text(alternatives: list[AlternativeOffer], refund: RefundOffer | None, link: str | None) -> str:
-    """The body of the one notification of a case. link is None when the case has no offers."""
+def notification_text(
+    alternatives: list[AlternativeOffer], refund: RefundOffer | None, link: str | None, explanation: str | None = None
+) -> str:
+    """The body of the one notification of a case. link is None when the case has no offers.
+
+    The explanation (the rights text, written by agent-service) goes after the facts and before the link, with a
+    blank line on each side. A case with no offers has no link, so it gets no explanation."""
     lines = ["Your flight was cancelled."]
     if alternatives:
         lines.append("We are holding these alternatives for you:")
         lines.extend(_alternative_line(offer) for offer in alternatives)
         if refund:
             lines.append(_refund_line(refund))
-        lines.append(f"Choose here: {link}")
+        link_line = f"Choose here: {link}"
     elif refund:
         lines.append(f"We could not find an alternative flight for you. {CONTACT}")
         lines.append(_refund_line(refund))
-        lines.append(f"You can choose the refund here: {link}")
+        link_line = f"You can choose the refund here: {link}"
     else:
         lines.append(f"We could not prepare an offer for you. {CONTACT}")
+        return "\n".join(lines)
+    if explanation:
+        lines.extend(["", explanation, ""])
+    lines.append(link_line)
     return "\n".join(lines)
 
 

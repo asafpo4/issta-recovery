@@ -89,10 +89,15 @@ def get_trips_client(settings: Settings) -> httpx2.Client:
     )
 
 
-def post_offers(client: httpx2.Client, key: str, case_id: int, offers: list[Offer], request_id: str) -> TripsAnswer:
+def post_offers(
+    client: httpx2.Client, key: str, case_id: int, offers: list[Offer], request_id: str, explanation: str | None = None
+) -> TripsAnswer:
     """Post the offers of one case. 201 (stored) and 200 (duplicate) are answers; anything else raises TripsError.
-    An empty list is valid: trips-service then makes the case CONTACT with no token."""
+    An empty list is valid: trips-service then makes the case CONTACT with no token.
+    The explanation (the rights text) is sent only when there is one: the key is absent otherwise."""
     body = {"offers": [offer.model_dump(mode="json") for offer in offers]}  # a bad time raises before any call
+    if explanation is not None:
+        body["explanation"] = explanation
     headers = {"X-Internal-Key": key, "X-Request-ID": request_id}
     try:
         response = client.post(f"/internal/cases/{case_id}/offers", json=body, headers=headers)

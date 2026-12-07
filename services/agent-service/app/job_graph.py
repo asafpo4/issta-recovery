@@ -13,6 +13,12 @@ We use no checkpointer, so nothing is saved between runs: saving the plan is PR 
 Why a graph at all: the steps are the same as before, but now each one is a named node, so the flow can be
 drawn, tested by its edges, and traced step by step (6.5, Langfuse: one span per node, see app/tracing.py).
 
+The explanation (PR 7.7) sits between hold and post_offers, in four nodes:
+  plan_explanations -> explain -> guardrail -> (retry once) -> finalize_explanations.
+One explanation serves every case in the same Situation (leg, replacement flights or not, compensation or not):
+the text has no facts, so it is the same for all of them. The model's text is used only if the code guardrail
+accepts it; otherwise the fixed template (app/law.py) is used. Nothing in these four nodes can stop post_offers.
+
 Failures: an exception raised inside a node leaves graph.invoke() unchanged (same class, nothing wrapped).
 So SupplierError and TripsError still reach the consumer, which keeps the message on the queue.
 The log has ids, counts and the allocation source and reason code. Never the key, a URL, an answer body, the
@@ -20,11 +26,14 @@ prompt, the model's answer or a flight number.
 """
 
 import logging
+import time
+from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from functools import partial
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 import httpx2
 from langgraph.graph import END, START, StateGraph
@@ -32,10 +41,14 @@ from langgraph.graph import END, START, StateGraph
 from app.allocation import allocate, build_problem
 from app.allocation_choice import AllocationChoice, choose_allocation
 from app.candidates import fetch_nearby_blocks, find_candidates
+from app.explain import Draft, explain_once
+from app.explain_guardrail import check_explanation
 from app.holding import CaseHolds, HoldResult, hold_allocation
 from app.jobs import CaseInfo, Job
-from app.llm import LlmClient
+from app.law import Passage, Situation, situation_of, template_text
+from app.llm import LlmClient, LlmError
 from app.llm_allocation import facts_from_ranked
+from app.rag import MAX_PASSAGES, FileRetriever, LawRetriever, RagError
 from app.ranking import RankedCandidate, rank_candidates
 from app.rules.amounts import AmountsNotFound, AmountsTable
 from app.rules.cancellation import CancellationAmounts, cancellation_amounts
@@ -51,6 +64,13 @@ logger = logging.getLogger(__name__)
 # a cause in the return flight refunds half of it. The compensation is not changed by the leg.
 LEG_FACTOR = {"outbound": Decimal(1), "return": Decimal("0.5")}
 
+# The explanation (7.7). At most 2 rounds (the first try and one retry), at most 6 model calls per job.
+MAX_ROUNDS = 2
+MAX_EXPLAIN_CALLS = 6
+HEADING = "About your rights\n"  # the code adds it to a model text; a template already starts with it
+SEARCH_BASE = "passenger rights after an airline cancellation: refund, replacement flight, compensation"
+RagSource = Literal["ragflow", "file", "none", "error"]
+
 
 def refund_offer(case: CaseInfo, amounts: CancellationAmounts, held: CaseHolds) -> RefundPayload:
     """The refund of a case. Its compensation follows the alternatives actually held (spec line 66):
@@ -60,6 +80,17 @@ def refund_offer(case: CaseInfo, amounts: CancellationAmounts, held: CaseHolds) 
     exempt_held = any(option.candidate.exempt for option in held.options)
     compensation = Decimal(0) if exempt_held else amounts.compensation_amount
     return RefundPayload(refund_amount=refund, compensation_amount=compensation)
+
+
+def search_query(situation: Situation) -> str:
+    """The law search of one situation. Fixed words only, chosen by the situation: no personal data."""
+    parts = [SEARCH_BASE]
+    if situation.leg == "return":
+        parts.append("return flight of a round-trip ticket")
+    if not situation.has_alternatives:
+        parts.append("no replacement flight offered")
+    parts.append("compensation owed" if situation.compensation_owed else "no compensation owed, exemption")
+    return "; ".join(parts)
 
 
 def alternative_offers(held: CaseHolds) -> list[Offer]:
@@ -77,6 +108,21 @@ def alternative_offers(held: CaseHolds) -> list[Offer]:
     ]
 
 
+def case_offers(case: CaseInfo, amounts: CancellationAmounts, held: CaseHolds) -> list[Offer]:
+    """The final offers of a case: its held alternatives, then the refund. ONE place: the posted offers and the
+    situation of the explanation are both made from this list, so they can never disagree."""
+    return alternative_offers(held) + [refund_offer(case, amounts, held)]
+
+
+def situations_by_case(state: dict) -> dict[int, Situation]:
+    """case id -> its Situation, for every OPEN case (the state needs open_cases, amounts and held)."""
+    by_id = {c.case_id: c for c in state["open_cases"]}
+    return {
+        held.case_id: situation_of(by_id[held.case_id], case_offers(by_id[held.case_id], state["amounts"][held.case_id], held))
+        for held in state["held"].cases
+    }
+
+
 class JobState(TypedDict, total=False):
     """What travels between the nodes. total=False: a key exists only after the node that writes it has run.
 
@@ -87,6 +133,13 @@ class JobState(TypedDict, total=False):
     rank:                         ranked
     choose:                       choice
     hold:                         held
+    plan_explanations:            case_situation, situations, passages, rag_source, texts, pending, drafts,
+                                  attempt, calls, model_stopped, started_at, llm_errors, accepted, rejected,
+                                  reasons, reason_totals, last_reason
+    explain:                      attempt, calls, model_stopped, drafts, pending, llm_errors
+    guardrail:                    texts, pending, drafts, accepted, rejected, reasons, reason_totals,
+                                  last_reason
+    finalize_explanations:        explanations
     """
 
     job: Job
@@ -99,6 +152,25 @@ class JobState(TypedDict, total=False):
     ranked: dict[int, list[RankedCandidate]]  # case id -> candidates, best first
     choice: AllocationChoice  # the allocation to use, and where it came from (model or fallback)
     held: HoldResult  # the holds really made, every case listed
+    # The explanation (7.7). A Situation is hashable, so it is a dict key.
+    case_situation: dict[int, Situation]  # case id -> its situation (a case with no entry gets no explanation)
+    situations: list[Situation]  # the distinct situations, in case id order
+    passages: dict[Situation, list[Passage]]  # only situations that have passages
+    rag_source: RagSource  # where the passages came from: ragflow, file, none (no retriever), error
+    texts: dict[Situation, str]  # the FINAL model text of each situation the guardrail accepted
+    pending: list[Situation]  # situations that still need a model text
+    drafts: dict[Situation, Draft]  # the answers of this round, not checked yet
+    attempt: int  # rounds done (0, 1, 2)
+    calls: int  # model calls for explanations so far
+    model_stopped: bool  # True after the first LlmError: no more explanation calls in this job
+    started_at: float  # deps.monotonic() when planning started: the time budget counts from here
+    llm_errors: int  # this round
+    accepted: int  # this round
+    rejected: int  # this round
+    reasons: dict[str, int]  # this round: guardrail code -> count
+    reason_totals: dict[str, int]  # the whole job
+    last_reason: dict[Situation, str]  # guardrail code of the last rejected answer: the retry prompt says why
+    explanations: dict[int, str]  # case id -> the final text posted with its offers
 
 
 @dataclass(frozen=True)
@@ -112,15 +184,18 @@ class JobGraphDeps:
     amounts_table: AmountsTable
     llm: LlmClient  # built once by the caller (get_llm_client), never here
     tracer: Tracer = NULL_TRACER  # tracing is off unless the caller passes one (6.5)
+    retriever: LawRetriever | None = None  # None: no law passages, so every case gets the fixed template
+    explain_budget_seconds: int = 15  # no new explanation call after this many seconds of the explanation steps
+    monotonic: Callable[[], float] = time.monotonic  # a test gives a fake clock
 
 
 def build_graph(deps: JobGraphDeps):
     """The compiled graph. The nodes are closures over deps: the clients are NOT put in the state."""
 
-    def post(job: Job, case: CaseInfo, offers: list[Offer]) -> None:
+    def post(job: Job, case: CaseInfo, offers: list[Offer], explanation: str | None = None) -> None:
         # The request id is the same for every try of the same case, so trips-service logs can be matched.
         post_offers(deps.trips_client, deps.internal_key, case.case_id, offers,
-                    f"d{job.disruption_id}-c{case.case_id}")
+                    f"d{job.disruption_id}-c{case.case_id}", explanation)
 
     # ---------------------------------------------------------------- nodes
     def split_cases(state: JobState) -> JobState:
@@ -207,14 +282,138 @@ def build_graph(deps: JobGraphDeps):
 
     def post_offers_node(state: JobState) -> JobState:
         by_id = {c.case_id: c for c in state["open_cases"]}
+        explanations = state.get("explanations", {})
         for held in state["held"].cases:  # sorted by case id
             case = by_id[held.case_id]
-            post(state["job"], case, alternative_offers(held) + [refund_offer(case, state["amounts"][case.case_id], held)])
+            post(state["job"], case, case_offers(case, state["amounts"][case.case_id], held),
+                 explanations.get(case.case_id))
         logger.info("job done: disruption %s, %s holds", state["job"].disruption_id,
                     sum(len(h.options) for h in state["held"].cases))
         return {}
 
+    # ---------------------------------------------------------------- the explanation nodes
+    def within_limits(state: JobState, calls: int) -> bool:
+        # One more model call is allowed: under the cap (2 x situations, at most 6) and inside the time budget.
+        cap = min(MAX_ROUNDS * len(state["situations"]), MAX_EXPLAIN_CALLS)
+        return calls < cap and deps.monotonic() - state["started_at"] < deps.explain_budget_seconds
+
+    def guarded(node, fallback):
+        # An explanation step must never stop post_offers: any error becomes "no more model work, templates".
+        def run(state: JobState) -> JobState:
+            try:
+                return node(state)
+            except Exception as exc:  # the log has the class name only: never a text, a passage or a prompt
+                logger.warning("explanation step failed: %s", type(exc).__name__)
+                return fallback(state)
+
+        return run
+
+    def search_passages(situations: list[Situation]) -> tuple[dict[Situation, list[Passage]], RagSource]:
+        # One search per situation. The first error stops the searching: the rest get the template.
+        if deps.retriever is None or not situations:
+            return {}, "none"
+        source: RagSource = "file" if isinstance(deps.retriever, FileRetriever) else "ragflow"
+        found: dict[Situation, list[Passage]] = {}
+        try:
+            for situation in situations:
+                passages = deps.retriever.search(search_query(situation), MAX_PASSAGES)
+                if passages:
+                    found[situation] = passages
+        except RagError as exc:
+            logger.warning("law search stopped: %s", exc.kind)
+            return found, "error"
+        except Exception as exc:
+            logger.warning("law search failed: unexpected %s", type(exc).__name__)
+            return {}, "error"  # an unexpected error: template for everything
+        return found, source
+
+    def plan_explanations(state: JobState) -> JobState:
+        started = deps.monotonic()
+        try:
+            case_situation = situations_by_case(state)
+        except Exception as exc:  # a bug here would stop post_offers too; here it only means: no explanation
+            logger.warning("explanation planning failed: %s", type(exc).__name__)
+            case_situation = {}
+        situations = list(dict.fromkeys(case_situation[case_id] for case_id in sorted(case_situation)))
+        passages, source = search_passages(situations)
+        return {
+            "case_situation": case_situation, "situations": situations, "passages": passages, "rag_source": source,
+            "texts": {}, "pending": [s for s in situations if s in passages], "drafts": {},
+            "attempt": 0, "calls": 0, "model_stopped": False, "started_at": started,
+            "llm_errors": 0, "accepted": 0, "rejected": 0, "reasons": {}, "reason_totals": {},
+            "last_reason": {},
+        }
+
+    def explain(state: JobState) -> JobState:
+        # One model call per pending situation. An LlmError is final for its situation AND stops the model for
+        # the rest of the job (llm.py already retried a timeout). A situation that is not asked stays pending.
+        calls, stopped, drafts, pending, llm_errors = state["calls"], state["model_stopped"], {}, [], 0
+        for situation in state["pending"]:
+            if stopped or not within_limits(state, calls):
+                pending.append(situation)
+                continue
+            calls += 1
+            answer = explain_once(deps.llm, situation, state["passages"][situation],
+                                  state["last_reason"].get(situation))
+            if isinstance(answer, LlmError):
+                llm_errors += 1
+                stopped = True
+                logger.warning("explanation model call failed: %s", answer.kind)
+                continue
+            drafts[situation] = answer
+            pending.append(situation)
+        return {"attempt": state["attempt"] + 1, "calls": calls, "model_stopped": stopped, "drafts": drafts,
+                "pending": pending, "llm_errors": llm_errors}
+
+    def guardrail(state: JobState) -> JobState:
+        # The code decides: a draft is used only if check_explanation accepts it (its final text has the sections).
+        texts, pending, reasons = dict(state["texts"]), [], Counter()
+        accepted, last_reason = 0, dict(state["last_reason"])
+        for situation in state["pending"]:
+            draft = state["drafts"].get(situation)
+            if draft is None:
+                pending.append(situation)  # not asked (call cap, time budget or a stopped model)
+                continue
+            result = check_explanation(draft.text, state["passages"][situation])
+            if result.ok:
+                texts[situation] = result.text
+                accepted += 1
+            else:
+                pending.append(situation)
+                reasons[result.code] += 1
+                last_reason[situation] = result.code
+        totals = Counter(state["reason_totals"]) + reasons
+        return {"texts": texts, "pending": pending, "drafts": {}, "accepted": accepted,
+                "rejected": sum(reasons.values()), "reasons": dict(reasons), "reason_totals": dict(totals),
+                "last_reason": last_reason}
+
+    def finalize_explanations(state: JobState) -> JobState:
+        # Every situation without an accepted model text gets the fixed template. A case whose situation is
+        # unknown (planning failed) gets no explanation: its offers are posted as before.
+        texts = state.get("texts", {})
+        explanations = {}
+        for case in state["open_cases"]:
+            situation = state.get("case_situation", {}).get(case.case_id)
+            if situation is not None:
+                explanations[case.case_id] = HEADING + texts[situation] if situation in texts else template_text(situation)
+        situations = state.get("situations", [])
+        totals = state.get("reason_totals", {})
+        logger.info("explanations: model=%s template=%s calls=%s rag=%s rejected={%s}",
+                    sum(1 for s in situations if s in texts), sum(1 for s in situations if s not in texts),
+                    state.get("calls", 0), state.get("rag_source", "none"),
+                    ",".join(f"{code}:{totals[code]}" for code in sorted(totals)))
+        return {"explanations": explanations}
+
     # ---------------------------------------------------------------- conditional edges
+    def after_plan(state: JobState) -> str:
+        return "has_model_work" if state["pending"] else "template_only"
+
+    def after_guardrail(state: JobState) -> str:
+        # Retry once: something is still pending, a second round is allowed, the model works, a call is allowed.
+        retry = (bool(state["pending"]) and state["attempt"] < MAX_ROUNDS and not state["model_stopped"]
+                 and within_limits(state, state["calls"]))
+        return "retry" if retry else "done"
+
     def after_contact(state: JobState) -> str:
         # Where the old handler did "if not open_cases: return": with no OPEN case there is nothing to plan.
         return "has_open" if state["open_cases"] else "none"
@@ -238,6 +437,12 @@ def build_graph(deps: JobGraphDeps):
     add("rank", rank)
     add("choose", choose)
     add("hold", hold)
+    add("plan_explanations", plan_explanations)  # these four never raise: see guarded()
+    add("explain", guarded(explain, lambda s: {"attempt": s["attempt"] + 1, "model_stopped": True, "drafts": {},
+                                               "pending": [], "llm_errors": 0}))
+    add("guardrail", guarded(guardrail, lambda s: {"model_stopped": True, "drafts": {}, "pending": [], "accepted": 0,
+                                                   "rejected": 0, "reasons": {}}))
+    add("finalize_explanations", finalize_explanations)
     add("post_offers", post_offers_node)
 
     graph.add_edge(START, "split_cases")
@@ -249,6 +454,11 @@ def build_graph(deps: JobGraphDeps):
     graph.add_edge("search_blocks", "rank")
     graph.add_edge("rank", "choose")
     graph.add_edge("choose", "hold")
-    graph.add_edge("hold", "post_offers")
+    graph.add_edge("hold", "plan_explanations")
+    graph.add_conditional_edges("plan_explanations", after_plan,
+                                {"has_model_work": "explain", "template_only": "finalize_explanations"})
+    graph.add_edge("explain", "guardrail")
+    graph.add_conditional_edges("guardrail", after_guardrail, {"retry": "explain", "done": "finalize_explanations"})
+    graph.add_edge("finalize_explanations", "post_offers")
     graph.add_edge("post_offers", END)
     return graph.compile()

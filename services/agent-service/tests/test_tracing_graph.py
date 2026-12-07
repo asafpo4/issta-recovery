@@ -83,8 +83,8 @@ def test_one_trace_with_a_root_a_span_per_node_and_the_generation_under_choose(s
     spans = traced.spans()
     assert names(spans) == sorted([
         "disruption-job", "split_cases", "post_contact", "compute_amounts", "search_blocks", "rank", "choose",
-        "allocation-model", "hold", "post_offers",
-    ])  # no post_no_offers: the amounts were known
+        "allocation-model", "hold", "plan_explanations", "finalize_explanations", "post_offers",
+    ])  # no post_no_offers: the amounts were known. No explain and no guardrail: there is no retriever (template only)
     assert len({s.context.trace_id for s in spans}) == 1
     root = traced.named("disruption-job")
     for span in spans:
@@ -360,3 +360,107 @@ def test_the_lifespan_builds_the_tracer_once_and_shuts_it_down_after_the_consume
 
     assert len(built) == 1
     assert events == ["consumer.stop", "tracer.shutdown"]
+
+
+# ------------------------------------------------------------------ the explanation nodes (PR 7.8)
+from app.law import Passage  # noqa: E402
+from app.rag import FakeRetriever  # noqa: E402
+from test_job_graph_explain import BAD, GOOD, PASSAGES  # noqa: E402
+
+
+def run_with_explanation(settings, tracer, llm, retriever, the_job=None):
+    suppliers_client = httpx2.Client(base_url="http://127.0.0.1:8001", transport=httpx2.MockTransport(FakeSuppliers(real_blocks())))
+    trips = FakeTrips()
+    trips_client = httpx2.Client(base_url="http://127.0.0.1:8000", transport=httpx2.MockTransport(trips))
+    make_handler(settings, suppliers_client, trips_client, load_distances(), load_amounts(), lambda: NOW,
+                 llm=llm, tracer=tracer, retriever=retriever)(the_job or real_job())
+    return trips
+
+
+def spans_named(traced, name):
+    return sorted((s for s in traced.spans() if s.name == name), key=lambda s: s.start_time)
+
+
+def test_the_numbers_of_the_explanation_spans_for_a_good_first_try(settings, traced):
+    run_with_explanation(settings, traced.tracer, FakeLlm([GOOD_ANSWER, GOOD, GOOD]), FakeRetriever(PASSAGES))
+
+    plan = traced.named("plan_explanations")
+    assert input_of(plan) == {"cases": 2, "situations": 2}
+    assert output_of(plan) == {"with_passages": 2, "rag": "ragflow"}
+    assert input_of(traced.named("explain")) == {"pending": 2, "attempt": 1}
+    assert output_of(traced.named("explain")) == {"drafted": 2, "llm_errors": 0}
+    assert input_of(traced.named("guardrail")) == {"drafts": 2}
+    assert output_of(traced.named("guardrail")) == {"accepted": 2, "rejected": 0, "reasons": {}}
+    assert input_of(traced.named("finalize_explanations")) == {"pending": 0}
+    assert output_of(traced.named("finalize_explanations")) == {"model": 2, "template": 0}
+
+
+def test_a_retry_gives_two_explain_and_two_guardrail_spans(settings, traced):
+    # situation 1 (outbound): bad then good. Situation 2 (return): good at once.
+    llm = FakeLlm([GOOD_ANSWER, BAD, GOOD, GOOD])
+
+    run_with_explanation(settings, traced.tracer, llm, FakeRetriever(PASSAGES))
+
+    guardrails = spans_named(traced, "guardrail")
+    assert [output_of(s) for s in guardrails] == [
+        {"accepted": 1, "rejected": 1, "reasons": {"digit": 1}},
+        {"accepted": 1, "rejected": 0, "reasons": {}},
+    ]
+    explains = spans_named(traced, "explain")
+    assert [input_of(s) for s in explains] == [{"pending": 2, "attempt": 1}, {"pending": 1, "attempt": 2}]
+    assert output_of(traced.named("finalize_explanations")) == {"model": 2, "template": 0}
+
+
+def test_the_explanation_generations_are_under_the_explain_spans(settings, traced):
+    run_with_explanation(settings, traced.tracer, FakeLlm([GOOD_ANSWER, GOOD, GOOD]), FakeRetriever(PASSAGES))
+
+    explain = traced.named("explain")
+    generations = [s for s in traced.spans() if s.name == "allocation-model" and s.parent.span_id == explain.context.span_id]
+    assert len(generations) == 2  # the generation has the name of the model call: the parent tells which step
+
+
+def test_without_a_retriever_only_the_plan_and_the_finalize_spans_run(settings, traced):
+    run_with_explanation(settings, traced.tracer, FakeLlm([GOOD_ANSWER]), None)
+
+    assert not [s for s in traced.spans() if s.name in ("explain", "guardrail")]
+    assert output_of(traced.named("plan_explanations")) == {"with_passages": 0, "rag": "none"}
+    assert output_of(traced.named("finalize_explanations")) == {"model": 0, "template": 2}
+
+
+def test_a_rag_error_is_traced_as_the_word_error(settings, traced):
+    from app.rag import RagError
+
+    run_with_explanation(settings, traced.tracer, FakeLlm([GOOD_ANSWER]), FakeRetriever(RagError("timeout")))
+
+    assert output_of(traced.named("plan_explanations")) == {"with_passages": 0, "rag": "error"}
+
+
+def test_a_full_job_with_an_explanation_exports_nothing_private(settings, traced):
+    run_with_explanation(settings, traced.tracer, FakeLlm([GOOD_ANSWER, GOOD, BAD, BAD]), FakeRetriever(PASSAGES), sentinel_job())
+
+    assert_nothing_private(traced.spans())  # the closed list of attribute names, no key, URL, email or id
+
+
+def test_decoys_in_the_passages_and_the_model_text_are_in_no_node_span(settings, traced):
+    # A traveler name, an email, a passage text and a model text, as decoys. The generation spans carry the
+    # prompt and the answer of the model call (as for the allocation: that is how the model call is traced), so
+    # this test looks at everything else: the root and the node spans. No attribute of them may hold a decoy,
+    # and the final explanation (which is posted to trips-service, not traced) is in none of them.
+    name, email = "Dana-Decoy", "dana.decoy@example.com"
+    passages = [Passage("6(a)(2)", f"PASSAGE-DECOY {name} {email} may choose a refund."), PASSAGES[1]]
+    model_text = GOOD + " MODELDECOY"
+    trips = run_with_explanation(settings, traced.tracer, FakeLlm([GOOD_ANSWER, model_text, model_text]),
+                                 FakeRetriever(passages))
+
+    final = trips.body(1)["explanation"]
+    assert "MODELDECOY" in final  # the decoy really went through to the posted text
+    spans = traced.spans()
+    others = [s for s in spans if s.attributes.get("langfuse.observation.type") != "generation"]
+    assert others
+    text = everything_exported(others)
+    for decoy in ("PASSAGE-DECOY", name, email, "MODELDECOY", final, "(section 6"):
+        assert decoy not in text, decoy
+    for line in final.splitlines()[1:]:
+        assert line not in text
+    keys = {key for span in spans for key in span.attributes}
+    assert {k for k in keys if k not in ALLOWED_KEYS and not k.startswith(ALLOWED_PREFIXES)} == set()

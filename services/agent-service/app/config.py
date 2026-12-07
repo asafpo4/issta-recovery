@@ -1,5 +1,6 @@
 """Settings for agent-service: read from environment variables and from .env."""
 
+import ipaddress
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -29,6 +30,14 @@ class Settings(BaseSettings):
     llm_timeout_seconds: int = Field(15, ge=1, le=120)  # one call; the Bedrock client tries at most twice
     # Local runs name the AWS profile (never the default chain); AWS uses the instance role, so it stays empty.
     bedrock_aws_profile: str | None = Field(None, validate_default=True)
+    # Law passages for the explanation (step 7.3). All optional: with none set, every case gets the fixed template.
+    # The key and the dataset come BEFORE the URL, because the URL validator checks that the three are set together.
+    ragflow_api_key: SecretStr | None = None  # never printed
+    ragflow_dataset_id: str | None = None
+    ragflow_url: str | None = Field(None, validate_default=True)
+    ragflow_timeout_seconds: int = Field(5, ge=1, le=30)
+    law_passages_file: Path | None = Field(None, validate_default=True)  # a local file, for a run on the laptop only
+    explain_budget_seconds: int = Field(15, ge=5, le=60)  # no new model call for explanations after this time
     # Langfuse tracing (step 6.5). All optional: with none of the three connection values set, tracing is off.
     langfuse_public_key: str | None = None
     langfuse_secret_key: SecretStr | None = None  # never printed
@@ -59,6 +68,64 @@ class Settings(BaseSettings):
             raise ValueError("with LLM_MODE=bedrock and APP_ENV=local it must name your AWS profile")
         if app_env == "aws" and value is not None:
             raise ValueError("with APP_ENV=aws it must be empty (the instance role is used)")
+        return value
+
+    @field_validator("ragflow_api_key", "ragflow_dataset_id", "ragflow_url", "law_passages_file", mode="before")
+    @classmethod
+    def rag_empty_means_not_set(cls, value):
+        # An empty value (as in .env.example) means "not set".
+        return None if value == "" else value
+
+    @field_validator("ragflow_url")
+    @classmethod
+    def ragflow_connection_is_all_or_nothing(cls, value: str | None, info: ValidationInfo) -> str | None:
+        # Declared after the key and the dataset, so info.data already has them. The messages never hold a value.
+        has_key, has_dataset = bool(info.data.get("ragflow_api_key")), bool(info.data.get("ragflow_dataset_id"))
+        together = "set all of RAGFLOW_URL, RAGFLOW_API_KEY and RAGFLOW_DATASET_ID, or none of them"
+        if value is None:
+            if has_key or has_dataset:
+                raise ValueError(together)
+            return None
+        if not (has_key and has_dataset):
+            raise ValueError(together)
+        host, scheme = cls._ragflow_host_and_scheme(value)
+        if info.data.get("app_env") == "local":
+            if host != "127.0.0.1":
+                raise ValueError("with APP_ENV=local the host must be 127.0.0.1")
+        elif scheme == "http" and not cls._is_private_ip(host):
+            # The key travels in a header: plain http only inside the private network.
+            raise ValueError("plain http is allowed only for a private IP address; use https")
+        return value
+
+    @staticmethod
+    def _ragflow_host_and_scheme(value: str) -> tuple[str, str]:
+        try:
+            parts = urlparse(value)
+            host, _ = parts.hostname, parts.port  # reading the port checks it
+        except ValueError:
+            raise ValueError("must be an http(s) URL such as http://10.0.1.5:9380") from None
+        if parts.scheme not in ("http", "https") or not host:
+            raise ValueError("must be an http(s) URL such as http://10.0.1.5:9380")
+        if parts.username is not None or parts.password is not None or parts.query or parts.fragment:
+            raise ValueError("must have no user, password, query or fragment")
+        return host, parts.scheme
+
+    @staticmethod
+    def _is_private_ip(host: str) -> bool:
+        try:
+            return ipaddress.ip_address(host).is_private
+        except ValueError:
+            return False  # a name, not an IP address
+
+    @field_validator("law_passages_file")
+    @classmethod
+    def law_file_is_for_local_runs_without_ragflow(cls, value: Path | None, info: ValidationInfo) -> Path | None:
+        if value is None:
+            return None
+        if info.data.get("app_env") != "local":
+            raise ValueError("is allowed only with APP_ENV=local")
+        if info.data.get("ragflow_url") is not None:
+            raise ValueError("cannot be set together with RAGFLOW_URL")
         return value
 
     @field_validator("langfuse_public_key", "langfuse_secret_key", "langfuse_tracing_environment", mode="before")

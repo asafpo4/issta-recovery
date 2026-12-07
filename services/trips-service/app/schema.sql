@@ -61,6 +61,10 @@ CREATE TABLE IF NOT EXISTS case_ (
     UNIQUE (booking_id, disruption_id)
 );
 
+-- Step 7.6: the rights text of the case (written by agent-service). IF NOT EXISTS: safe on a database that
+-- already has the table, and when this file runs again.
+ALTER TABLE case_ ADD COLUMN IF NOT EXISTS explanation text;
+
 CREATE TABLE IF NOT EXISTS offer (
     id                  bigserial PRIMARY KEY,
     case_id             bigint NOT NULL REFERENCES case_ (id),

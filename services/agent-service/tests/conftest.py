@@ -38,6 +38,14 @@ def required_settings_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     for name in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_HOST", "LANGFUSE_TRACING_ENVIRONMENT"):
         monkeypatch.setenv(name, "")
+    # RAG and explanation settings (step 7.3): same lesson. The four optional values are set to "" (not set) and
+    # the two numbers to their defaults, so a real .env cannot switch RAGFlow, the law file or a timeout on in a test.
+    for name in [n for n in os.environ if n.startswith("RAGFLOW_")]:
+        monkeypatch.delenv(name, raising=False)
+    for name in ("RAGFLOW_URL", "RAGFLOW_API_KEY", "RAGFLOW_DATASET_ID", "LAW_PASSAGES_FILE"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setenv("RAGFLOW_TIMEOUT_SECONDS", "5")
+    monkeypatch.setenv("EXPLAIN_BUDGET_SECONDS", "15")
     # get_settings() and the queue URL are cached. Clear both before and after each test.
     get_settings.cache_clear()
     queue.clear_queue_url_cache()

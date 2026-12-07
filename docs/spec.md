@@ -15,7 +15,7 @@ When an Issta flight is disrupted, an AI agent prepares a repaired trip (flight,
 
 About 1,000 travelers, **seeded** at each start (add-only) on **real** flights, so real cancellations hit them.
 
-**Assumptions** (these cases are not handled): (1) A flight is disrupted once. The first cancellation, early departure or 2h+ delay is final; later updates are ignored. (2) Only direct international Israir flights to or from Ben Gurion (domestic Eilat flights follow separate regulations). (3) Flight duration is fixed: arrival delay equals departure delay. (4) All times are Israel time. (5) No strikes, and no refusals for religious, medical or security reasons. (6) Disruptions are handled in arrival order. (7) "Extraordinary circumstances" never apply. (8) The feed's scheduled time of a flight never changes.
+**Assumptions** (these cases are not handled): (1) A flight is disrupted once. The first cancellation, early departure or 2h+ delay is final; later updates are ignored. (2) Only direct international Israir flights to or from Ben Gurion (domestic Eilat flights follow separate regulations). (3) Flight duration is fixed: arrival delay equals departure delay. (4) All times are Israel time. (5) No strikes, and no refusals for religious, medical or security reasons. (6) Disruptions are handled in arrival order. (7) "Extraordinary circumstances" never apply. (8) The feed's scheduled time of a flight never changes. (9) Amounts are known only for 2026 and listed airports.
 
 **Business assumptions** (not law): the 920 / 1,840 / 3,060 NIS package ticket price covers the whole ticket; food and transfer costs are fixed amounts; a refund before the trip also cancels the hotel, returns what was paid, and Issta bears the penalty.
 
@@ -60,12 +60,12 @@ flowchart LR
 | Rights, compensation, exemptions (14/7 days, 2/5/8h, distance), costs, hotel change, holds | Code |
 | Candidates: same airport, within 48h, 4h+ from now, free Issta seat. Ranked: no compensation owed, then same day, then the rest | Code |
 | One call per flight picks up to 2 flights per booking (passenger count, hotel policy, nights lost). No booking is split; all get a first option before any gets a second | **Agent** |
-| Message: code writes the facts; the agent explains the law and hotel policy | **Agent + RAG** |
+| Message: code writes the facts; the agent explains law and hotel policy, once per situation | **Agent + RAG** |
 | Guardrail: only allowed flights, booking rules kept; no amounts, dates or times in AI text; only retrieved law sections cited | Code |
 
 - **Cost checks** (per traveler). *Repair expenses* = hotel penalty + extra nights + assistance. An alternative goes out automatically only if (1) repair expenses are at most 2,000 NIS, and (2) before the trip, also: repair expenses + its compensation ≤ ticket refund + compensation if nothing were offered + hotel penalty + assistance on a refund. The refund is never capped.
 - **Legal**: no handling fee on airline cancellations (Supreme Court, 5.10.2026). Compensation follows the alternatives actually held, rechecked at sending. **Half compensation** (§6(b)), per offer, if no §6(c) exemption: an accepted alternative landing at most 2h / 3h / 4h late (up to 2,000 km / 4,500 km / longer).
-- **LangGraph**: `rules → candidates → allocate → check → hold`, then per booking in parallel `hotel → explain → guardrail → publish | contact`. **Langfuse**: one trace per flight, a span per case (prompts, tool calls, latency, cost; target $0.02 or less per case).
+- **LangGraph**: `rules → candidates → allocate → check → hold`, then per booking `hotel → explain → guardrail → publish | contact`. **Langfuse**: one trace per flight, a span per node (prompts, tool calls, latency, cost; target $0.02 or less per case).
 
 ## 6. Requirements
 
