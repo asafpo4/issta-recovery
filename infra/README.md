@@ -6,7 +6,7 @@ Run the blocks in order, one at a time. Stop at the first result that differs fr
 
 - The AWS account is **shared**. Region `us-east-1` only.
 - Create and change only resources named `asaf-issta-*`. Two exceptions:
-  - `asaf-ragflow-sg` and the RAGFlow instance: start and stop it, add one inbound rule (block 6), and update the existing "My IP" rule there if the web UI is unreachable because your IP changed. Nothing else.
+  - `asaf-ragflow-sg` and the RAGFlow instance: start and stop it, add one inbound rule (block 6), and change the SSH rule there (port 22) to "My IP" if your home address changed. Nothing else.
   - The SES identity is named by an email address. Tag it. **Never delete an identity that existed before this runbook.**
 - This repo is public. Never write an account ID, IP address, key, token or email address into it.
 - AWS error messages can contain the account ID. Remove it before you share an error.
@@ -443,7 +443,9 @@ If `es01` keeps restarting (`tutorials/ragflow_intro.md`, Troubleshooting):
 sudo sysctl -w vm.max_map_count=262144
 ```
 
-**Web UI unreachable because your IP changed:** EC2 → **Security Groups** → `asaf-ragflow-sg` → **Edit inbound rules** → on **your existing "My IP" row** for the UI, set **Source** to **My IP** → **Save rules**. Change no other row. If SSH to this machine is blocked too, stop and decide first.
+**Web UI:** `asaf-ragflow-sg` has no inbound rule for the web UI. It has only SSH (port 22) from one home address. The web UI is expected to be reached through an SSH tunnel (not tested yet; to be confirmed in PR 16).
+
+**When your home address changes:** EC2 → **Security Groups** → `asaf-ragflow-sg` → **Edit inbound rules** → on the SSH row (port 22), set **Source** to **My IP** → **Save rules**. Change no other row. If SSH to this machine is blocked too, stop and decide first.
 
 ### 6.3 Add the rule
 
@@ -587,6 +589,15 @@ A name outside the policy. Expected: `AccessDenied`. If it also says "does not e
 aws sqs get-queue-url --region us-east-1 --queue-name asaf-issta-not-allowed
 ```
 
+**Laptop.** Ask IAM whether the role may send to each queue. Expected: `allowed` for the first queue, then `implicitDeny` for the other. This needs no queue to exist.
+
+```bash
+ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+for Q in asaf-issta-jobs asaf-issta-not-allowed; do
+  aws iam simulate-principal-policy --policy-source-arn "arn:aws:iam::${ACCOUNT}:role/asaf-issta-ec2-role" --action-names sqs:SendMessage --resource-arns "arn:aws:sqs:us-east-1:${ACCOUNT}:$Q" --query 'EvaluationResults[0].EvalDecision' --output text
+done
+```
+
 **Undo:** `sudo rm -rf /usr/local/aws-cli /usr/local/bin/aws /usr/local/bin/aws_completer` (not needed; CD uses the CLI).
 
 ---
@@ -685,9 +696,9 @@ Fill in "pass" or "fail" and a short note. No addresses, IDs or keys.
 
 | Check | Result | Date | Note |
 |---|---|---|---|
-| Block 0: permissions | | | |
-| Block 7: data.gov.il from AWS | | | |
-| Block 8: RAGFlow privately | | | |
-| Block 9: Bedrock | | | |
-| Block 9: SQS (partial) | | | |
-| Block 10: SES send | | | |
+| Block 0: permissions | pass | 07-12-2026 | Dry runs and IAM simulation allowed; names were free; one RAGFlow instance found |
+| Block 7: data.gov.il from AWS | pass | 07-12-2026 | HTTP 200, success True, 1 record. Checked from EC2, not yet from Lambda |
+| Block 8: RAGFlow privately | pass | 07-12-2026 | Without a key, the private address answered 401 "Missing Authorization header". Key check left for PR 16 |
+| Block 9: Bedrock | pass | 07-12-2026 | Nova Pro answered OK using the instance role |
+| Block 9: SQS (partial) | pass | 07-12-2026 | All three names answered NonExistentQueue, including the name outside the policy. IAM simulation: allowed for asaf-issta-jobs, implicitDeny for the other name. Full test in PR 14 |
+| Block 10: SES send | pass | 07-12-2026 | Mail sent from the instance with the role and received |
