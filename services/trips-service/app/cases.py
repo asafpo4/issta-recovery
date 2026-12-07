@@ -18,6 +18,7 @@ from app.messages import (
 # sends the contact email). An INFORMED case (a delay of 2h) does not count: it had no offers, so a
 # later disruption of the other flight must still get them. The EXISTS sees the cases committed before this statement. The new
 # disruption has no cases yet, so the check needs no filter on disruption_id.
+# ORDER BY: case numbers follow booking numbers, so "the lower case number first" is not left to chance.
 # The UNIQUE (booking_id, disruption_id) makes a repeat of the same disruption a no-op.
 # Known limit, accepted: two different disruptions of the same booking at the very same moment
 # can both see no earlier case and both open OPEN. PR 4 must skip CONTACT cases when it plans
@@ -30,6 +31,7 @@ OPEN_CASES = """
     FROM segment s
     JOIN booking b ON b.id = s.booking_id
     WHERE s.flight_id = %(flight_id)s AND b.status = 'ACTIVE'
+    ORDER BY s.booking_id
     ON CONFLICT (booking_id, disruption_id) DO NOTHING
 """
 

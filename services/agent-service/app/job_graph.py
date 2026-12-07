@@ -57,6 +57,7 @@ from app.rules.amounts import AmountsNotFound, AmountsTable
 from app.rules.cancellation import CancellationAmounts, cancellation_amounts
 from app.rules.delay import delay_amounts
 from app.rules.distances import DistanceTable, UnknownAirport
+from app.rules.hotel import outcome_for_flight, within_cap
 from app.rules.tiers import distance_tier
 from app.saved_plan import SavedPlan
 from app.suppliers import SeatBlock, hold_seats
@@ -96,6 +97,17 @@ def search_query(situation: Situation) -> str:
         parts.append("no replacement flight offered")
     parts.append("compensation owed" if situation.compensation_owed else "no compensation owed, exemption")
     return "; ".join(parts)
+
+
+def hotel_allows(job: Job, case: CaseInfo, candidate: RankedCandidate) -> bool:
+    """False when this flight leaves no hotel night, or its repair expenses are above the cap. A flight-only
+    booking has no hotel to check. Judged at the notice time, so a retry gives the same answer."""
+    if case.hotel is None:
+        return True
+    outcome = outcome_for_flight(
+        case.hotel, case.leg, candidate.block.scheduled_time, job.flight.scheduled_time, job.notice_at
+    )
+    return outcome is not None and within_cap(outcome, case.passenger_count)
 
 
 def alternative_offers(held: CaseHolds) -> list[Offer]:
@@ -291,16 +303,16 @@ def build_graph(deps: JobGraphDeps):
         return {"blocks": fetch_nearby_blocks(deps.suppliers_client, state["job"].flight, state["now"])}
 
     def rank(state: JobState) -> JobState:
-        # The legal rules, in code: which flights may be offered to each case, and in what order.
+        # The legal and hotel rules, in code: which flights may be offered to each case, and in what order.
         job, now = state["job"], state["now"]
-        ranked = {
-            c.case_id: rank_candidates(
+        ranked = {}
+        for c in state["open_cases"]:
+            found = rank_candidates(
                 job.flight,
                 find_candidates(job.flight, c.passenger_count, state["blocks"], now),
                 state["amounts"][c.case_id],
             )
-            for c in state["open_cases"]
-        }
+            ranked[c.case_id] = [candidate for candidate in found if hotel_allows(job, c, candidate)]
         return {"ranked": ranked}
 
     def choose(state: JobState) -> JobState:

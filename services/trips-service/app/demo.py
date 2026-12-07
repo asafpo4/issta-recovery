@@ -57,6 +57,7 @@ FAILED = Page(
 
 # The flights the demo can cancel: future outbound legs that are still confirmed, on ACTIVE bookings.
 # The cancel button uses this same query, so a flight that is not in the table cannot be cancelled.
+# The scenario flight (9001, app/scenario.py) is first: it is days ahead, past the row limit of a normal seed.
 # Flights that already left are left out on purpose: the seed creates them (travelers already abroad).
 FLIGHTS_QUERY = """
     SELECT f.id, f.flight_number, f.direction, f.airport_code, f.scheduled_time, SUM(b.passenger_count)
@@ -65,7 +66,7 @@ FLIGHTS_QUERY = """
     JOIN flight f ON f.id = s.flight_id
     WHERE s.leg = 'outbound' AND s.status = 'confirmed' AND b.status = 'ACTIVE' AND f.scheduled_time > %s
     GROUP BY f.id
-    ORDER BY f.scheduled_time, f.flight_number
+    ORDER BY (f.flight_number = '9001') DESC, f.scheduled_time, f.flight_number
     LIMIT %s
 """
 CASES_QUERY = """
