@@ -62,10 +62,10 @@ def _complete(conn: psycopg.Connection, case_id: int) -> bool:
         return True  # another request finished it first
     booking_id, disruption_id, offer_id = row
 
-    kind, flight_id, refund, compensation, number, direction, airport, when = conn.execute(
+    kind, flight_id, refund, compensation, number, direction, airport, when, half = conn.execute(
         """
         SELECT o.kind, o.flight_id, o.refund_amount, o.compensation_amount,
-               f.flight_number, f.direction, f.airport_code, f.scheduled_time
+               f.flight_number, f.direction, f.airport_code, f.scheduled_time, o.half_compensation
         FROM offer o LEFT JOIN flight f ON f.id = o.flight_id
         WHERE o.id = %s
         """,
@@ -91,7 +91,7 @@ def _complete(conn: psycopg.Connection, case_id: int) -> bool:
         ).rowcount
         if changed != 1:
             return False
-        text = confirmation_text_alternative(number, direction, airport, when, compensation)
+        text = confirmation_text_alternative(number, direction, airport, when, compensation, half)
     else:
         # A refunded traveler does not fly this leg: 'cancelled' also frees its seat in the count of sold seats.
         if not conn.execute(

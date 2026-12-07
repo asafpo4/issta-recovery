@@ -15,4 +15,4 @@ def delay_amounts(passengers: int, tier: int, scheduled_time: datetime, table: A
     The notice band is not used for a delay, so the notice time passed here does not matter.
     """
     base = cancellation_amounts(passengers, tier, scheduled_time, scheduled_time, table)
-    return replace(base, compensation_amount=Decimal(0), alternative_window=None)
+    return replace(base, compensation_amount=Decimal(0), alternative_window=None, half_max_late=None)

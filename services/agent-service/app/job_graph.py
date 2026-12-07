@@ -76,7 +76,7 @@ RagSource = Literal["ragflow", "file", "none", "error"]
 def refund_offer(case: CaseInfo, amounts: CancellationAmounts, held: CaseHolds) -> RefundPayload:
     """The refund of a case. Its compensation follows the alternatives actually held (spec line 66):
     0 if ANY held alternative is exempt, else the band's full amount (0 for notice of 14 days or more).
-    Half compensation (section 6(b)) is PR 9."""
+    The refund is never halved: section 6(b) is about an accepted alternative."""
     refund = (amounts.refund_amount * LEG_FACTOR[case.leg]).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     exempt_held = any(option.candidate.exempt for option in held.options)
     compensation = Decimal(0) if exempt_held else amounts.compensation_amount
@@ -103,6 +103,7 @@ def alternative_offers(held: CaseHolds) -> list[Offer]:
             scheduled_time=option.candidate.block.scheduled_time,
             hold_id=option.hold_id,
             compensation_amount=option.candidate.compensation_amount,
+            half_compensation=option.candidate.half,
             expires_at=option.expires_at,
         )
         for option in held.options

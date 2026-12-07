@@ -59,6 +59,7 @@ class AlternativeOffer(_Strict):
     hold_id: int = Field(strict=True, ge=1)  # the id of the hold in suppliers-sim
     compensation_amount: Money
     expires_at: AwareDatetime
+    half_compensation: bool = Field(False, strict=True)  # section 6(b)
 
     _utc = field_validator("scheduled_time", "expires_at")(_must_be_utc)
 
@@ -186,10 +187,11 @@ def _store(
     for offer in alternatives:
         conn.execute(
             """
-            INSERT INTO offer (case_id, kind, flight_id, hold_id, compensation_amount, expires_at)
-            VALUES (%s, 'ALTERNATIVE', %s, %s, %s, %s)
+            INSERT INTO offer (case_id, kind, flight_id, hold_id, compensation_amount, expires_at, half_compensation)
+            VALUES (%s, 'ALTERNATIVE', %s, %s, %s, %s, %s)
             """,
-            (case_id, _flight_id(conn, offer), str(offer.hold_id), offer.compensation_amount, offer.expires_at),
+            (case_id, _flight_id(conn, offer), str(offer.hold_id), offer.compensation_amount, offer.expires_at,
+             offer.half_compensation),
         )
     if refund:
         conn.execute(

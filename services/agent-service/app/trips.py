@@ -56,6 +56,7 @@ class AlternativePayload(BaseModel):
     hold_id: int
     compensation_amount: MoneyText
     expires_at: TimeText
+    half_compensation: bool = False  # section 6(b); sent only when True
 
 
 class RefundPayload(BaseModel):
@@ -96,6 +97,9 @@ def post_offers(
     An empty list is valid: trips-service then makes the case CONTACT with no token.
     The explanation (the rights text) is sent only when there is one: the key is absent otherwise."""
     body = {"offers": [offer.model_dump(mode="json") for offer in offers]}  # a bad time raises before any call
+    for offer in body["offers"]:
+        if offer.get("half_compensation") is False:
+            del offer["half_compensation"]
     if explanation is not None:
         body["explanation"] = explanation
     headers = {"X-Internal-Key": key, "X-Request-ID": request_id}

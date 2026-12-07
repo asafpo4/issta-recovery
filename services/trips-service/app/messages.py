@@ -31,6 +31,13 @@ def format_money(amount: Decimal) -> str:
     return "none owed" if amount == 0 else format_nis(amount)
 
 
+HALF_NOTE = " (half, under section 6(b))"  # after a compensation that is half
+
+
+def compensation_text(amount: Decimal, half: bool) -> str:
+    return format_money(amount) + (HALF_NOTE if half else "")
+
+
 def route_text(direction: str, airport_code: str) -> str:
     # D = departs Ben Gurion, A = arrives at Ben Gurion.
     if direction == "D":
@@ -42,7 +49,7 @@ def _alternative_line(offer: AlternativeOffer) -> str:
     return (
         f"- Flight {offer.flight_number}, {route_text(offer.direction, offer.airport_code)}, "
         f"{format_time(offer.scheduled_time)} (Israel time). "
-        f"Compensation: {format_money(offer.compensation_amount)}. Held until {format_time(offer.expires_at)}."
+        f"Compensation: {compensation_text(offer.compensation_amount, offer.half_compensation)}. Held until {format_time(offer.expires_at)}."
     )
 
 
@@ -59,6 +66,10 @@ DELAY_5H_RIGHTS = (
     "Under section 7(b), for a delay of 5 hours or more you may choose a refund or a replacement flight.",
     "If the replacement flight you choose departs the next day, you are also entitled to lodging and transport.",
 )
+
+
+# Added to a 5h delay's text only where the traveler can choose (offers and a refund). Not in the departed text.
+KEEP_FLIGHT = "You can also keep your flight: do nothing and you fly at the new time. In that case there is no refund."
 
 
 def delayed_header(flight_number: str, direction: str, airport_code: str, new_time: datetime) -> list[str]:
@@ -89,7 +100,9 @@ def notification_text(
     7(b) rights take the place of any explanation, and they are given also when there are no offers."""
     lines = delayed_header(*delayed) if delayed else ["Your flight was cancelled."]
     if delayed:
-        explanation = "\n".join(DELAY_5H_RIGHTS)
+        # The keep-flight sentence only where there is something to choose.
+        choice = [KEEP_FLIGHT] if alternatives or refund else []
+        explanation = "\n".join([*DELAY_5H_RIGHTS, *choice])
     if alternatives:
         lines.append("We are holding these alternatives for you:")
         lines.extend(_alternative_line(offer) for offer in alternatives)
@@ -120,7 +133,8 @@ def conflict_text(flight_number: str, direction: str, airport_code: str, schedul
 
 
 def confirmation_text_alternative(
-    flight_number: str, direction: str, airport_code: str, scheduled_time: datetime, compensation: Decimal
+    flight_number: str, direction: str, airport_code: str, scheduled_time: datetime, compensation: Decimal,
+    half: bool = False,
 ) -> str:
     """The notification when the traveler's alternative flight is confirmed."""
     return "\n".join(
@@ -128,7 +142,7 @@ def confirmation_text_alternative(
             "Your choice is confirmed.",
             f"Your new flight: Flight {flight_number}, {route_text(direction, airport_code)}, "
             f"{format_time(scheduled_time)} (Israel time). Your seats are confirmed.",
-            f"Compensation: {format_money(compensation)}.",
+            f"Compensation: {compensation_text(compensation, half)}.",
         ]
     )
 

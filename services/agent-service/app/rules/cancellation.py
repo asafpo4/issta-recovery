@@ -52,6 +52,11 @@ ALTERNATIVE_WINDOWS: dict[NoticeBand, AlternativeWindow | None] = {
 }
 
 
+# Law section 6(b): an alternative that is not exempt gets HALF when it lands at most this much late,
+# by distance tier (up to 2,000 km / 4,500 km / longer). Arrival delay = departure delay (assumption 3).
+HALF_MAX_LATE: dict[int, timedelta] = {1: timedelta(hours=2), 2: timedelta(hours=3), 3: timedelta(hours=4)}
+
+
 @dataclass(frozen=True)
 class CancellationAmounts:
     refund_amount: Decimal  # table refund x passengers: the WHOLE ticket, before the leg factor (4.8)
@@ -59,6 +64,7 @@ class CancellationAmounts:
     notice_band: NoticeBand
     alternative_window: AlternativeWindow | None  # what an alternative must fit (4.5); None = no condition
     amounts_year: int  # the row of amounts.csv that was used
+    half_max_late: timedelta | None = None  # 6(b); None = never halved (a delay)
 
 
 def check_utc(value: datetime, name: str) -> None:
@@ -100,4 +106,5 @@ def cancellation_amounts(
         notice_band=band,
         alternative_window=ALTERNATIVE_WINDOWS[band],
         amounts_year=year,
+        half_max_late=HALF_MAX_LATE[tier],
     )

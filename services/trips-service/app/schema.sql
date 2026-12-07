@@ -91,6 +91,9 @@ CREATE TABLE IF NOT EXISTS offer (
     expires_at          timestamptz
 );
 
+-- Step 9.6: the compensation of this alternative is half (law section 6(b)), so the traveler is told why.
+ALTER TABLE offer ADD COLUMN IF NOT EXISTS half_compensation boolean NOT NULL DEFAULT false;
+
 -- case_ is created before offer, so the foreign key is added after both exist.
 -- The DO block makes the file safe to run again (ADD CONSTRAINT has no IF NOT EXISTS).
 DO $$

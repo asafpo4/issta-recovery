@@ -45,7 +45,7 @@ FORBIDDEN = Page(403, "message.html", {"title": "Refused", "text": "This request
 FAILED = Page(
     502,
     "message.html",
-    {"title": "Cancellation failed", "text": "The cancellation was not sent. Check that the services are running.", "back": "/demo"},
+    {"title": "Request failed", "text": "The request was not sent. Check that the services are running.", "back": "/demo"},
 )
 
 # The flights the demo can cancel: future outbound legs that are still confirmed, on ACTIVE bookings.
