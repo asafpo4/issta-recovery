@@ -6,10 +6,11 @@ from datetime import datetime
 import psycopg
 from psycopg.pq import TransactionStatus
 
-from app.cases import open_cases
+from app.cases import open_cases, open_conflict_cases
+from app.feed import CANCELLED, CONFLICT
 
-DISRUPTION_TYPE = "CANCELLED"
-DISRUPTION_SOURCE = "AIRLINE_WEBHOOK"
+AIRLINE_WEBHOOK = "AIRLINE_WEBHOOK"
+FEED = "FEED"
 
 # A flight counts when at least one of its legs belongs to an active booking.
 FIND_FLIGHT_WITH_BOOKINGS = """
@@ -31,7 +32,7 @@ INSERT_DISRUPTION = """
 """
 
 # The disruption of a flight, new or old: the handler needs its id and whether its job was sent.
-SELECT_DISRUPTION = "SELECT id, job_sent_at FROM disruption WHERE flight_id = %s"
+SELECT_DISRUPTION = "SELECT id, type, job_sent_at FROM disruption WHERE flight_id = %s"
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,7 @@ class Recording:
 
     answer: str
     disruption_id: int | None  # None when ignored: there is no disruption
-    job_sent: bool  # True when job_sent_at is set (the job was sent before)
+    job_sent: bool  # True when no job must be sent: it was sent before, or the disruption is a CONFLICT
 
 
 def record_disruption(
@@ -50,15 +51,18 @@ def record_disruption(
     direction: str,
     scheduled_time: datetime,
     notice_at: datetime,
+    disruption_type: str = CANCELLED,
+    source: str = AIRLINE_WEBHOOK,
 ) -> Recording:
-    """Store the cancellation of one flight. Returns a Recording (answer, disruption id, job_sent).
+    """Store the disruption (CANCELLED or CONFLICT) of one flight. Returns a Recording (answer, disruption id, job_sent).
 
     The transaction is committed before this function returns, so the caller can answer
     only after the row is safe. The connection must have no open transaction, otherwise
     the commit would not commit this work. This function never sends the job: the handler does.
 
     A new disruption also opens its cases (app/cases.py) in the same transaction. A duplicate
-    opens nothing, because the disruption insert did nothing.
+    opens nothing, because the disruption insert did nothing. The first disruption of a flight is
+    final, whatever its type.
     """
     if conn.info.transaction_status != TransactionStatus.IDLE:
         raise RuntimeError("record_disruption needs a connection with no open transaction")
@@ -68,16 +72,18 @@ def record_disruption(
         inserted = None
         disruption = None
         if flight is not None:
-            inserted = conn.execute(
-                INSERT_DISRUPTION, (flight[0], DISRUPTION_TYPE, DISRUPTION_SOURCE, notice_at)
-            ).fetchone()
+            inserted = conn.execute(INSERT_DISRUPTION, (flight[0], disruption_type, source, notice_at)).fetchone()
             if inserted is not None:
                 # An exception here rolls back the disruption row too: one unit.
-                open_cases(conn, inserted[0], flight[0])
+                opener = open_conflict_cases if disruption_type == CONFLICT else open_cases
+                opener(conn, inserted[0], flight[0])
             disruption = conn.execute(SELECT_DISRUPTION, (flight[0],)).fetchone()  # new or old row
 
     if flight is None:
         return Recording(answer="ignored", disruption_id=None, job_sent=False)
-    disruption_id, job_sent_at = disruption
+    disruption_id, stored_type, job_sent_at = disruption
     answer = "accepted" if inserted is not None else "duplicate"
-    return Recording(answer=answer, disruption_id=disruption_id, job_sent=job_sent_at is not None)
+    # A CONFLICT never gets a job: its traveler is already asked to call, and agent-service only plans
+    # cancellations. The STORED type decides, so a later webhook or feed cannot change that.
+    job_sent = job_sent_at is not None or stored_type == CONFLICT
+    return Recording(answer=answer, disruption_id=disruption_id, job_sent=job_sent)

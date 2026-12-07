@@ -97,6 +97,32 @@ def row_to_block(row) -> SeatBlockOut:
     )
 
 
+class FlightIn(BaseModel):
+    flight_number: str = Field(min_length=1)
+    direction: Direction
+    scheduled_time: AwareDatetime
+
+
+@router.post("/cancel")
+def cancel_seat_block(body: FlightIn) -> dict[str, str]:
+    """trips-service calls this when the flight feed reports a flight, so it is never offered as an alternative.
+
+    Unlike POST /airline/cancellations it sends no webhook: the caller already knows. Safe to repeat:
+    COALESCE keeps the first moment. A flight with no block is not an error, there is nothing to offer.
+    """
+    with connect() as conn:
+        with conn.transaction():
+            row = conn.execute(
+                """
+                UPDATE seat_block SET cancelled_at = COALESCE(cancelled_at, now())
+                WHERE flight_number = %s AND direction = %s AND scheduled_time = %s
+                RETURNING id
+                """,
+                (body.flight_number, body.direction, body.scheduled_time),
+            ).fetchone()
+    return {"status": "no_block" if row is None else "cancelled"}
+
+
 # Declared before the single-block GET only for reading order: the paths differ, so they never collide.
 @router.get("/search")
 def search_seat_blocks(

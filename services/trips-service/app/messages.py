@@ -80,6 +80,14 @@ def notification_text(
     return "\n".join(lines)
 
 
+def conflict_text(flight_number: str, direction: str, airport_code: str, scheduled_time: datetime) -> str:
+    """The notification when the feed disagrees on whether the flight is cancelled: no offers, no amounts."""
+    return (
+        f"We received conflicting reports about your flight {flight_number}, "
+        f"{route_text(direction, airport_code)}, {format_time(scheduled_time)} (Israel time).\n{CONTACT}"
+    )
+
+
 def confirmation_text_alternative(
     flight_number: str, direction: str, airport_code: str, scheduled_time: datetime, compensation: Decimal
 ) -> str:
