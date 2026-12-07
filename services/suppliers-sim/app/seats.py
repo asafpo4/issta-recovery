@@ -123,6 +123,29 @@ def cancel_seat_block(body: FlightIn) -> dict[str, str]:
     return {"status": "no_block" if row is None else "cancelled"}
 
 
+class DelayedBlockIn(FlightIn):
+    airport_code: str = Field(min_length=1)
+    seats: int = Field(gt=0)
+
+
+@router.post("/delayed")
+def create_delayed_block(body: DelayedBlockIn) -> dict[str, str]:
+    """The private block of a delayed flight, at its new time. A block that exists is left exactly as it is,
+    so a repeated report never resets its holds or sold seats, and never revives a cancelled flight."""
+    with connect() as conn:
+        with conn.transaction():
+            row = conn.execute(
+                """
+                INSERT INTO seat_block (flight_number, direction, airport_code, scheduled_time, total, private)
+                VALUES (%s, %s, %s, %s, %s, true)
+                ON CONFLICT (flight_number, direction, scheduled_time) DO NOTHING
+                RETURNING id
+                """,
+                (body.flight_number, body.direction, body.airport_code, body.scheduled_time, body.seats),
+            ).fetchone()
+    return {"status": "exists" if row is None else "created"}
+
+
 # Declared before the single-block GET only for reading order: the paths differ, so they never collide.
 @router.get("/search")
 def search_seat_blocks(
@@ -143,6 +166,7 @@ def search_seat_blocks(
             SELECT flight_number, direction, airport_code, scheduled_time, total, sold, held, cancelled_at
             FROM seat_block
             WHERE airport_code = %s AND direction = %s AND scheduled_time >= %s AND scheduled_time <= %s
+              AND NOT private
             ORDER BY scheduled_time, flight_number
             LIMIT %s
             """,

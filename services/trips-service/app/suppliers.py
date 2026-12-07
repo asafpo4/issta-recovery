@@ -1,4 +1,5 @@
-"""The calls trips-service makes to suppliers-sim: block a flight's seats, and release the expired holds."""
+"""The calls trips-service makes to suppliers-sim: block a flight's seats, make the private block of a delayed
+flight, and release the expired holds."""
 
 from datetime import datetime
 from functools import lru_cache
@@ -45,6 +46,26 @@ def cancel_block(client: httpx2.Client, flight_number: str, direction: str, sche
         answer = None
     if answer not in BLOCK_ANSWERS:
         raise BlockCancelError("an answer we do not understand")
+
+
+def delayed_block(
+    client: httpx2.Client, flight_number: str, direction: str, airport_code: str, new_time: datetime, seats: int
+) -> None:
+    """Make the private block of a delayed flight. Safe to repeat. Raises BlockCancelError, like cancel_block:
+    the caller handles both the same way."""
+    body = {
+        "flight_number": flight_number,
+        "direction": direction,
+        "airport_code": airport_code,
+        "scheduled_time": new_time.isoformat().replace("+00:00", "Z"),
+        "seats": seats,
+    }
+    try:
+        response = client.post("/seat-blocks/delayed", json=body)
+    except httpx2.HTTPError as exc:
+        raise BlockCancelError(f"no answer ({type(exc).__name__})") from None
+    if response.status_code != 200:
+        raise BlockCancelError(f"status {response.status_code}")
 
 
 class ExpireError(Exception):

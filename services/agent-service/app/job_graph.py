@@ -393,9 +393,13 @@ def build_graph(deps: JobGraphDeps):
     def hold(state: JobState) -> JobState:
         # Holds are made AFTER the allocation is final. A hold that fails with 409 moves to the case's next
         # candidate (holding.py); a supplier error leaves here and nothing is released (PR 10).
+        # Only a delay of under 8h ends every hold before the new time: that traveler still has the delayed flight.
+        # A cancellation that carries a new_time keeps today's expiry for the other flights.
+        job = state["job"]
         held = hold_allocation(
             state["choice"].allocation, state["open_cases"], state["ranked"],
-            partial(hold_seats, deps.suppliers_client), state["now"], state["job"].new_time,
+            partial(hold_seats, deps.suppliers_client), state["now"],
+            job.new_time if job.type == "DELAY_5H" else None,
         )
         return {"held": held}
 

@@ -43,7 +43,7 @@ def tim(api, minutes, **changes):
     [
         (150, "DELAY_2H", 0, 0),
         (330, "DELAY_5H", 1, 1),
-        (540, "CANCELLED", 1, 1),
+        (540, "CANCELLED", 1, 2),  # the old flight, and the private block of the new time
         (-360, "EARLY", 0, 0),
     ],
 )

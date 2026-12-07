@@ -77,9 +77,19 @@ def test_a_delay_job_without_a_new_time_is_refused():
         parse_job(json.dumps(body))
 
 
-def test_a_cancellation_job_with_a_new_time_is_still_refused():
-    with pytest.raises(JobParseError):
-        parse_job(job_body(new_time="2026-12-04T19:00:00Z"))
+def test_a_cancellation_job_may_carry_a_new_time():
+    job = parse_job(job_body(new_time="2026-12-04T19:00:00Z"))  # a delay of 8h or more
+
+    assert (job.type, job.new_time) == ("CANCELLED", datetime(2026, 12, 4, 19, 0, tzinfo=UTC))
+
+
+def test_the_new_time_of_a_cancellation_does_not_end_the_holds_early():
+    job = delay_job(new_time=NOW + timedelta(hours=9)) | {"type": "CANCELLED"}
+
+    suppliers, _, _ = run(job)
+
+    assert suppliers.hold_calls
+    assert z(NOW + timedelta(hours=8)) not in {c["expires_at"] for c in suppliers.hold_calls}
 
 
 def test_a_new_time_that_is_not_utc_is_refused():

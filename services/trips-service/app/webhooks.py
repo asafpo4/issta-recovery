@@ -36,7 +36,7 @@ from app.feed import (
 )
 from app.jobs import JobSendError, send_disruption_job
 from app.queue import get_sqs_client
-from app.suppliers import BlockCancelError, cancel_block, get_suppliers_client
+from app.suppliers import BlockCancelError, cancel_block, delayed_block, get_suppliers_client
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 log = logging.getLogger(__name__)
@@ -108,9 +108,34 @@ def kind_of_time_change(notice: AirlineNotice, now: datetime) -> tuple[str | Non
     """(disruption type, new time to store) of a TIM: the thresholds of the feed, and the departed rule."""
     minutes = int((notice.new_time - notice.scheduled_time).total_seconds() // 60)
     kind = classify(FeedFlight(notice.flight_number, notice.direction, notice.scheduled_time, NONE, minutes))
-    if kind in (None, CANCELLED):  # 8h or more is a cancellation, which has no new time
-        return kind, None
+    if kind is None:
+        return None, None
+    if kind == CANCELLED:  # 8h or more: the new time is kept only while the flight has not left
+        return kind, notice.new_time if notice.new_time > now else None
     return departed_kind(kind, notice.new_time, now), notice.new_time
+
+
+# What the private block needs, from the STORED disruption: a later report may name another time, and a delay of
+# under 8h also stores a new_time but must get no block. The seats are those of every affected booking.
+DELAYED_FLIGHT = """
+    SELECT f.flight_number, f.direction, f.airport_code, d.new_time, SUM(b.passenger_count)
+    FROM disruption d
+    JOIN flight f ON f.id = d.flight_id
+    JOIN case_ c ON c.disruption_id = d.id
+    JOIN booking b ON b.id = c.booking_id
+    WHERE d.id = %s AND d.type = %s AND d.new_time > %s
+    GROUP BY f.id, d.id
+"""
+
+
+def block_delayed_flight(
+    conn: psycopg.Connection, suppliers: httpx2.Client, disruption_id: int, now: datetime
+) -> None:
+    """Make the private seat block of a flight delayed 8h or more. Safe to repeat. Raises BlockCancelError."""
+    with conn.transaction():  # ends before the call
+        row = conn.execute(DELAYED_FLIGHT, (disruption_id, CANCELLED, now)).fetchone()
+    if row is not None:
+        delayed_block(suppliers, *row)
 
 
 @router.post("/airline", dependencies=[Depends(verify_webhook_key)])
@@ -135,6 +160,7 @@ def receive_airline_notice(
         notice_at=notice.notice_at,
         disruption_type=kind,
         new_time=new_time,
+        cancel_reported=notice.type == "CNL",
     )
     # 2. A TIM of 5h or more: block the flight's seats before any job. (For a CNL the airline did it already.)
     if notice.type == "TIM" and kind in (CANCELLED, DELAY_5H, DELAY_5H_DEPARTED):
@@ -143,6 +169,16 @@ def receive_airline_notice(
         except BlockCancelError as exc:
             log.warning("airline TIM: seat block not marked: %s", exc)
             raise HTTPException(status_code=502, detail="suppliers-sim did not block the seats") from None
+    # A delay of 8h or more: its private block, before the job. A real cancellation after it: cancel that block, on
+    # EVERY such report, so a call that failed is made again.
+    try:
+        if notice.type == "CNL" and recording.delayed_to is not None:
+            cancel_block(suppliers, notice.flight_number, notice.direction, recording.delayed_to)
+        elif new_time is not None and recording.disruption_id is not None:
+            block_delayed_flight(conn, suppliers, recording.disruption_id, now)
+    except BlockCancelError as exc:
+        log.warning("airline notice: delayed seat block not updated: %s", exc)
+        raise HTTPException(status_code=502, detail="suppliers-sim did not block the seats") from None
     # 3. Send the job, outside any transaction, only when it was never sent:
     #    a new disruption, or a duplicate whose earlier send failed. ignored has no disruption.
     if recording.answer != "ignored" and not recording.job_sent:
@@ -185,6 +221,7 @@ def receive_flight_status(
         "delayed_2h": 0,
     }
     disrupted, unsent = [], []
+    to_create, to_cancel = [], []  # private blocks of delayed flights
 
     # 1. Record. Each flight is committed on its own.
     for flight in flights:
@@ -192,9 +229,14 @@ def receive_flight_status(
         if kind is None:
             continue
         new_time = None
-        if kind in (DELAY_2H, DELAY_5H, EARLY):  # the new departure time: ticket time plus the delay
+        # The new departure time: ticket time plus the delay. A delay of 8h or more is CANCELLED with no
+        # cancelled row (verdict NONE).
+        delay_8h = kind == CANCELLED and flight.verdict == NONE
+        if kind in (DELAY_2H, DELAY_5H, EARLY) or delay_8h:
             new_time = flight.scheduled_time + timedelta(minutes=flight.delay_minutes)
         kind = departed_kind(kind, new_time, now)
+        if delay_8h and new_time <= now:  # it already left: a plain cancellation
+            new_time = None
         if kind == DELAY_2H:
             counts["delayed_2h"] += 1
         if kind == CONFLICT:
@@ -211,16 +253,25 @@ def receive_flight_status(
             disruption_type=kind,
             source=FEED,
             new_time=new_time,
+            cancel_reported=flight.verdict == CANCELLED,
         )
         counts[recording.answer] += 1
         if recording.answer != "ignored" and not recording.job_sent:
             unsent.append(recording.disruption_id)
+        if flight.verdict == CANCELLED and recording.delayed_to is not None:
+            to_cancel.append((flight.flight_number, flight.direction, recording.delayed_to))
+        elif delay_8h and new_time is not None and recording.disruption_id is not None:
+            to_create.append(recording.disruption_id)
 
     # 2. Block the seats of EVERY reported flight (with or without our bookings) before any job is sent,
     #    so agent-service can never offer one of them as an alternative to another.
     try:
         for flight in disrupted:
             cancel_block(suppliers, flight.flight_number, flight.direction, flight.scheduled_time)
+        for key in to_cancel:
+            cancel_block(suppliers, *key)
+        for disruption_id in to_create:
+            block_delayed_flight(conn, suppliers, disruption_id, now)
     except BlockCancelError as exc:
         # No job was sent. The disruptions stay committed, and the next run does the rest.
         log.warning("flight-status: seat blocks not marked: %s", exc)

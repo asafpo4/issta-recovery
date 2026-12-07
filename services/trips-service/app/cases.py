@@ -126,27 +126,49 @@ def open_early_cases(conn: psycopg.Connection, disruption_id: int, flight_id: in
     return _open_notice(conn, disruption_id, flight_id, "CONTACT", body)
 
 
-def add_cancel_notice(conn: psycopg.Connection, disruption_id: int, flight_id: int) -> int:
-    """A cancellation after an early departure or a delay of 5h: one notice per case, once; the legs are cancelled.
+# The legs on the delayed flight, only for the travelers of this disruption who moved to it.
+CANCEL_MOVED_SEGMENTS = """
+    UPDATE segment s
+    SET status = 'cancelled'
+    FROM case_ c
+    WHERE c.disruption_id = %(disruption_id)s AND c.booking_id = s.booking_id AND s.flight_id = %(flight_id)s
+"""
 
-    A traveler who already moved to another flight, or was refunded, is not told.
+
+def add_cancel_notice(
+    conn: psycopg.Connection, disruption_id: int, flight_id: int, *, delayed_to: datetime | None = None
+) -> int:
+    """A cancellation after an early departure or a delay: one notice per case, once; the legs are cancelled.
+
+    A traveler who already moved to another flight, or was refunded, is not told. delayed_to is the new time of a
+    delay of 8h or more: a traveler who chose that delayed flight IS told, because it is the one cancelled.
 
     Returns how many notices were added (0 when they were already sent). Does not commit.
     """
-    body = cancel_notice_text(*_flight_row(conn, flight_id)[:3])
+    flight_number, direction, airport_code, _ = _flight_row(conn, flight_id)
+    moved = None
+    if delayed_to is not None:  # the row exists only when an offer was made on the delayed flight
+        moved = conn.execute(
+            "SELECT id FROM flight WHERE flight_number = %s AND direction = %s AND scheduled_time = %s",
+            (flight_number, direction, delayed_to),
+        ).fetchone()
+    flight_ids = [flight_id] + ([moved[0]] if moved else [])
+    body = cancel_notice_text(flight_number, direction, airport_code)
     added = conn.execute(
         """
         INSERT INTO notification (case_id, channel, body)
         SELECT c.id, 'email', %(body)s FROM case_ c
         WHERE c.disruption_id = %(disruption_id)s
           AND EXISTS (SELECT 1 FROM segment s JOIN booking b ON b.id = s.booking_id
-                      WHERE s.booking_id = c.booking_id AND s.flight_id = %(flight_id)s AND b.status = 'ACTIVE')
+                      WHERE s.booking_id = c.booking_id AND s.flight_id = ANY(%(flight_ids)s) AND b.status = 'ACTIVE')
           AND NOT EXISTS (SELECT 1 FROM notification n WHERE n.case_id = c.id AND n.body = %(body)s)
         RETURNING id
         """,
-        {"body": body, "disruption_id": disruption_id, "flight_id": flight_id},
+        {"body": body, "disruption_id": disruption_id, "flight_ids": flight_ids},
     ).fetchall()
     conn.execute(CANCEL_SEGMENTS, {"flight_id": flight_id})
+    if moved:
+        conn.execute(CANCEL_MOVED_SEGMENTS, {"disruption_id": disruption_id, "flight_id": moved[0]})
     return len(added)
 
 
