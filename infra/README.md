@@ -1,0 +1,704 @@
+# AWS runbook (M3: PR 11 and PR 12)
+
+Run the blocks in order, one at a time. Stop at the first result that differs from "Expected".
+
+## Rules
+
+- The AWS account is **shared**. Region `us-east-1` only.
+- Create and change only resources named `asaf-issta-*`. Two exceptions:
+  - `asaf-ragflow-sg` and the RAGFlow instance: start and stop it, add one inbound rule (block 6), and change the SSH rule there (port 22) to "My IP" if your home address changed. Nothing else.
+  - The SES identity is named by an email address. Tag it. **Never delete an identity that existed before this runbook.**
+- This repo is public. Never write an account ID, IP address, key, token or email address into it.
+- AWS error messages can contain the account ID. Remove it before you share an error.
+
+## Where to run
+
+| Label | Meaning |
+|---|---|
+| **Console** | AWS web console, region **N. Virginia** (top right) |
+| **Laptop** | WSL Ubuntu terminal |
+| **Instance** | SSH session on `asaf-issta-app` |
+| **RAGFlow** | SSH session on the RAGFlow instance |
+
+Paste one command block at a time, so that a prompt never swallows the next command.
+
+### Set up each new laptop terminal
+
+**Laptop** (replace `<your-profile>`):
+
+```bash
+export AWS_PROFILE=<your-profile>
+```
+
+```bash
+export AWS_REGION=us-east-1 AWS_PAGER=""
+```
+
+## Source of the console steps
+
+Blocks 1 and 4 follow `tutorials/aws_intro.md`, "Launch a virtual machine (EC2 instance)". Block 5 follows `tutorials/github_actions_cd.md`, "Give the instance a fixed address". Everything marked *(own)* is not in a tutorial.
+
+## Differences from `docs/plan.md` and the tutorial
+
+| Here | Source says | Why |
+|---|---|---|
+| The role may call Nova Pro only | `docs/plan.md`: "Bedrock (2 models)" | No code of ours calls Titan. Embeddings are RAGFlow's job, with RAGFlow's own credentials |
+| 30 GiB disk | Tutorial: "set the root volume size to **15 GiB**" | `docs/plan.md`: gp3 30 GB (3 services and Postgres) |
+
+---
+
+## Block 0: preflight (changes nothing)
+
+**Creates:** nothing. **Cost:** $0. **Undo:** nothing to undo. *(own)*
+
+### 0.1 Who am I
+
+**Laptop.** Expected: your own user name.
+
+```bash
+aws sts get-caller-identity --query Arn --output text | awk -F/ '{print $NF}'
+```
+
+### 0.2 May I create the EC2 resources
+
+**Laptop.** `--dry-run` creates nothing. Expected for each: an error that says `DryRunOperation` ("would have succeeded"). `UnauthorizedOperation` means not allowed.
+
+```bash
+aws ec2 create-key-pair --key-name asaf-issta-key --dry-run
+```
+
+```bash
+aws ec2 create-security-group --group-name asaf-issta-sg --description dry-run --dry-run
+```
+
+```bash
+aws ec2 run-instances --image-id resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id --instance-type t3.medium --dry-run
+```
+
+```bash
+aws ec2 allocate-address --dry-run
+```
+
+### 0.3 May I create the role, change the rules and use SES
+
+**Laptop.** Expected: every line says `allowed`.
+
+```bash
+aws iam simulate-principal-policy --policy-source-arn "$(aws sts get-caller-identity --query Arn --output text)" --resource-arns "arn:aws:iam::$(aws sts get-caller-identity --query Account --output text):role/asaf-issta-ec2-role" --action-names iam:CreateRole iam:PutRolePolicy iam:PassRole --query 'EvaluationResults[].[EvalActionName,EvalDecision]' --output text
+```
+
+```bash
+aws iam simulate-principal-policy --policy-source-arn "$(aws sts get-caller-identity --query Arn --output text)" --resource-arns "arn:aws:iam::$(aws sts get-caller-identity --query Account --output text):instance-profile/asaf-issta-ec2-role" --action-names iam:CreateInstanceProfile iam:AddRoleToInstanceProfile --query 'EvaluationResults[].[EvalActionName,EvalDecision]' --output text
+```
+
+```bash
+aws iam simulate-principal-policy --policy-source-arn "$(aws sts get-caller-identity --query Arn --output text)" --action-names ec2:AuthorizeSecurityGroupIngress ec2:AssociateAddress ec2:StartInstances ec2:StopInstances ses:CreateEmailIdentity ses:TagResource --query 'EvaluationResults[].[EvalActionName,EvalDecision]' --output text
+```
+
+If the simulate call itself is denied, the IAM permissions stay unknown until block 3.
+
+### 0.4 Are our names free
+
+**Laptop.** Expected: the first three print nothing; the last fails with `NoSuchEntity`.
+
+```bash
+aws ec2 describe-key-pairs --filters 'Name=key-name,Values=asaf-issta-*' --query 'KeyPairs[].KeyName' --output text
+```
+
+```bash
+aws ec2 describe-security-groups --filters 'Name=group-name,Values=asaf-issta-*' --query 'SecurityGroups[].GroupName' --output text
+```
+
+```bash
+aws ec2 describe-instances --filters 'Name=tag:Name,Values=asaf-issta-*' --query 'Reservations[].Instances[].State.Name' --output text
+```
+
+```bash
+aws iam get-role --role-name asaf-issta-ec2-role --query Role.RoleName --output text
+```
+
+### 0.5 The RAGFlow group
+
+**Laptop.** Expected: exactly **one** instance, yours, `stopped`.
+
+```bash
+aws ec2 describe-instances --filters 'Name=instance.group-name,Values=asaf-ragflow-sg' --query 'Reservations[].Instances[].[Tags[?Key==`Name`]|[0].Value,State.Name,InstanceType,VpcId]' --output text
+```
+
+**Laptop.** Expected: the same VPC ID as in the line above.
+
+```bash
+aws ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[].VpcId' --output text
+```
+
+**Laptop.** Note the current rules, so you can compare after block 6. This shows your own IP: keep it out of the repo.
+
+```bash
+aws ec2 describe-security-group-rules --filters "Name=group-id,Values=$(aws ec2 describe-security-groups --filters Name=group-name,Values=asaf-ragflow-sg --query 'SecurityGroups[0].GroupId' --output text)" --query 'SecurityGroupRules[?!IsEgress].[FromPort,CidrIpv4,ReferencedGroupInfo.GroupId]' --output text
+```
+
+### If something is denied
+
+Stop. Send the course staff the denied action name (and, for the role, the policy in block 3 with its placeholders). Never put your access keys on the instance instead of a role.
+
+---
+
+## Block 1: key pair `asaf-issta-key`
+
+**Creates:** one SSH key pair. **Cost:** $0.
+
+**Console**
+
+1. Search **EC2** and open it.
+2. Left menu, **Network & Security** → **Key Pairs**.
+3. Button **Create key pair**.
+4. **Name**: `asaf-issta-key`. **Key pair type**: **RSA**. **Private key file format**: **.pem**.
+5. Button **Create key pair**. The browser downloads the file. This is the only chance to get it.
+
+**Laptop** (replace `<windows-user>`):
+
+```bash
+mkdir -p ~/.ssh
+```
+
+```bash
+cp -n /mnt/c/Users/<windows-user>/Downloads/asaf-issta-key.pem ~/.ssh/
+```
+
+```bash
+chmod 400 ~/.ssh/asaf-issta-key.pem
+```
+
+Then delete the copy in Windows Downloads.
+
+**Verify (laptop).** Expected: `asaf-issta-key`, then `400`.
+
+```bash
+aws ec2 describe-key-pairs --key-names asaf-issta-key --query 'KeyPairs[].KeyName' --output text
+```
+
+```bash
+stat -c %a ~/.ssh/asaf-issta-key.pem
+```
+
+**Undo:** **Key Pairs** → select `asaf-issta-key` → **Actions** → **Delete**. Then `rm -f ~/.ssh/asaf-issta-key.pem`.
+
+---
+
+## Block 2: security group `asaf-issta-sg`
+
+**Creates:** one firewall group. **Cost:** $0.
+
+| Port | Source | Why |
+|---|---|---|
+| 22 | Anywhere | GitHub Actions has changing addresses and CD uses SSH. Login is by key only |
+| 8000 | **My IP only** | The demo page has no `DEMO_KEY` yet (PR 13) |
+
+> **Do not open 8000 to the world before `DEMO_KEY` exists.** The PR 15 Lambda needs port 8000, so it is opened to the world then, after PR 13.
+
+Ports 8001, 8002 and 5432 are never opened.
+
+**Console** *(own: the tutorial creates the group inside the launch screen)*
+
+1. EC2 → **Network & Security** → **Security Groups** → button **Create security group**.
+2. **Security group name**: `asaf-issta-sg`. **Description**: `asaf issta app`. **VPC**: the default VPC.
+3. **Inbound rules** → **Add rule**. **Type**: **SSH**. **Source**: **Anywhere-IPv4**.
+4. **Add rule**. **Type**: **Custom TCP**. **Port range**: `8000`. **Source**: **My IP**.
+5. Leave **Outbound rules** as they are.
+6. Button **Create security group**.
+
+**Verify (laptop).** Expected: exactly two lines: port 22 with the "anywhere" range, port 8000 with your IP and `/32`.
+
+```bash
+aws ec2 describe-security-groups --filters Name=group-name,Values=asaf-issta-sg --query 'SecurityGroups[].IpPermissions[].[FromPort,IpRanges[0].CidrIp]' --output text
+```
+
+**Undo:** **Security Groups** → select `asaf-issta-sg` → **Actions** → **Delete security groups**. First remove block 6's rule and terminate the instance, or AWS refuses.
+
+### When your IP changes (port 8000 stops answering)
+
+1. EC2 → **Security Groups** → `asaf-issta-sg` → tab **Inbound rules** → **Edit inbound rules**.
+2. On the row with port `8000`: **Delete**.
+3. **Add rule**: **Custom TCP**, `8000`, **My IP**. Button **Save rules**.
+
+Run the verify command of this block again.
+
+---
+
+## Block 3: IAM role `asaf-issta-ec2-role`
+
+**Creates:** one role, its instance profile (same name, made by the console) and one inline policy. **Cost:** $0.
+
+| Allowed | Only on |
+|---|---|
+| SQS send, receive, delete, get URL, get attributes | `asaf-issta-jobs`, `asaf-issta-jobs-dlq` (created in PR 14) |
+| `bedrock:InvokeModel` | Nova Pro |
+| `ses:SendEmail` | Your verified address |
+| `lambda:UpdateFunctionCode` | `asaf-issta-flight-watcher` (created in PR 15) |
+
+### 3.1 Copy the policy to the clipboard
+
+**Laptop.** Type the email address you will use for SES. It is not saved in any file.
+
+```bash
+read -rp 'SES email address: ' SES_ADDRESS
+```
+
+```bash
+ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+```
+
+This fills in the account ID and copies the JSON to the Windows clipboard without printing it.
+
+```bash
+clip.exe <<EOF
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OurQueues",
+      "Effect": "Allow",
+      "Action": ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueUrl", "sqs:GetQueueAttributes"],
+      "Resource": [
+        "arn:aws:sqs:us-east-1:${ACCOUNT}:asaf-issta-jobs",
+        "arn:aws:sqs:us-east-1:${ACCOUNT}:asaf-issta-jobs-dlq"
+      ]
+    },
+    {
+      "Sid": "NovaProOnly",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0"
+    },
+    {
+      "Sid": "SendFromMyAddress",
+      "Effect": "Allow",
+      "Action": "ses:SendEmail",
+      "Resource": "arn:aws:ses:us-east-1:${ACCOUNT}:identity/${SES_ADDRESS}"
+    },
+    {
+      "Sid": "DeployTheWatcher",
+      "Effect": "Allow",
+      "Action": "lambda:UpdateFunctionCode",
+      "Resource": "arn:aws:lambda:us-east-1:${ACCOUNT}:function:asaf-issta-flight-watcher"
+    }
+  ]
+}
+EOF
+```
+
+### 3.2 Create the role
+
+**Console** *(own)*
+
+1. Search **IAM** and open it. Left menu **Roles** → button **Create role**.
+2. **Trusted entity type**: **AWS service**. **Use case**: **EC2**. Button **Next**.
+3. **Add permissions**: select nothing. Button **Next**.
+4. **Role name**: `asaf-issta-ec2-role`. Button **Create role**.
+5. Open the role → tab **Permissions** → **Add permissions** → **Create inline policy**.
+6. Choose **JSON**, delete the text in the editor, paste. Button **Next**.
+7. **Policy name**: `asaf-issta-ec2-policy`. Button **Create policy**.
+
+**Verify (laptop).** Expected: `asaf-issta-ec2-policy`.
+
+```bash
+aws iam list-role-policies --role-name asaf-issta-ec2-role --query PolicyNames --output text
+```
+
+Expected: nothing (no managed policy).
+
+```bash
+aws iam list-attached-role-policies --role-name asaf-issta-ec2-role --query 'AttachedPolicies[].PolicyName' --output text
+```
+
+Expected: the actions of the table above, and no others.
+
+```bash
+aws iam get-role-policy --role-name asaf-issta-ec2-role --policy-name asaf-issta-ec2-policy --query 'PolicyDocument.Statement[].Action' --output text
+```
+
+Expected: `asaf-issta-ec2-role`.
+
+```bash
+aws iam get-instance-profile --instance-profile-name asaf-issta-ec2-role --query 'InstanceProfile.Roles[].RoleName' --output text
+```
+
+**Undo:** detach the role from the instance first (EC2 → instance → **Actions** → **Security** → **Modify IAM role** → **No IAM Role**), then **IAM** → **Roles** → select `asaf-issta-ec2-role` → **Delete**.
+
+---
+
+## Block 4: EC2 instance `asaf-issta-app`
+
+**Creates:** one t3.medium with a 30 GiB gp3 disk. **Cost:** about $0.042 per hour while running; the disk about $0.08 per day, also while stopped.
+
+**Console**
+
+1. EC2 → **Instances** → button **Launch instances**.
+2. **Name**: `asaf-issta-app`.
+3. **Application and OS Images**: **Quick Start** → **Ubuntu**. AMI: **Ubuntu Server 24.04 LTS**. **Architecture**: **64-bit (x86)**.
+4. **Instance type**: `t3.medium`.
+5. **Key pair name**: `asaf-issta-key`.
+6. **Network settings** → button **Edit**. **VPC**: the default VPC. **Subnet**: no preference. **Auto-assign public IP**: **Enable**. **Firewall (security groups)**: **Select existing security group** → `asaf-issta-sg`.
+7. **Configure storage**: `30` GiB, **gp3**.
+8. Open **Advanced details**. **IAM instance profile**: `asaf-issta-ec2-role`. **Metadata accessible**: **Enabled**. **Metadata version**: **V2 only (token required)** *(own)*.
+9. **Summary**: **Number of instances** `1`. Button **Launch instance**.
+10. **View all instances**. Wait until **Instance state** is **Running** and **Status check** has passed.
+
+**Verify (laptop).** Expected: `running`, `t3.medium`, `required`.
+
+```bash
+aws ec2 describe-instances --filters Name=tag:Name,Values=asaf-issta-app Name=instance-state-name,Values=running --query 'Reservations[].Instances[].[State.Name,InstanceType,MetadataOptions.HttpTokens]' --output text
+```
+
+Expected: `30`, `gp3`.
+
+```bash
+aws ec2 describe-volumes --filters "Name=attachment.instance-id,Values=$(aws ec2 describe-instances --filters Name=tag:Name,Values=asaf-issta-app Name=instance-state-name,Values=running --query 'Reservations[0].Instances[0].InstanceId' --output text)" --query 'Volumes[].[Size,VolumeType]' --output text
+```
+
+Connect. Answer `yes` to the fingerprint question.
+
+```bash
+ssh -i ~/.ssh/asaf-issta-key.pem ubuntu@"$(aws ec2 describe-instances --filters Name=tag:Name,Values=asaf-issta-app Name=instance-state-name,Values=running --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)"
+```
+
+**Instance.** The instance sees its role. Expected: `asaf-issta-ec2-role`. (The address is the fixed metadata address of every EC2 instance.)
+
+```bash
+TOKEN="$(curl -sS -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')"
+```
+
+```bash
+curl -sS -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/iam/security-credentials/; echo
+```
+
+**Stop:** block 11. **Undo:** **Instances** → select `asaf-issta-app` → **Instance state** → **Terminate (delete) instance**. This deletes the disk and everything on it.
+
+---
+
+## Block 5: Elastic IP `asaf-issta-eip`
+
+**Creates:** one fixed public address. **Cost:** about $0.005 per hour (~$0.12 per day), also while the instance is stopped.
+
+**Console**
+
+1. EC2 → **Network & Security** → **Elastic IPs** → button **Allocate Elastic IP address**.
+2. Leave the defaults. Under **Tags** → **Add new tag**: **Key** `Name`, **Value** `asaf-issta-eip` *(own)*. Button **Allocate**.
+3. Select the new address → **Actions** → **Associate Elastic IP address**.
+4. **Resource type**: **Instance**. **Instance**: `asaf-issta-app`. Button **Associate**.
+
+If AWS answers that the address limit was reached, stop: the limit is shared by the whole course. Do not release anyone's address.
+
+**Verify (laptop).** Expected: `asaf-issta-eip` and an instance ID.
+
+```bash
+aws ec2 describe-addresses --filters Name=tag:Name,Values=asaf-issta-eip --query 'Addresses[].[Tags[?Key==`Name`]|[0].Value,InstanceId]' --output text
+```
+
+SSH on the fixed address (your old session closes when the address changes). Expected: a shell on the instance.
+
+```bash
+ssh -i ~/.ssh/asaf-issta-key.pem ubuntu@"$(aws ec2 describe-addresses --filters Name=tag:Name,Values=asaf-issta-eip --query 'Addresses[0].PublicIp' --output text)"
+```
+
+**Undo:** **Elastic IPs** → select it → **Actions** → **Disassociate Elastic IP address**, then **Actions** → **Release Elastic IP addresses**.
+
+---
+
+## Block 6: start RAGFlow and add one rule
+
+**Creates:** one inbound rule on `asaf-ragflow-sg`. **Cost:** the rule $0; the t3.xlarge about $0.17 per hour while running.
+
+> The RAGFlow instance must be started **by 13-12-2026**, or the course may terminate it.
+>
+> It holds other files of yours. Change nothing else on it. **Never** run the tutorial's `docker compose down -v`: it deletes the data.
+
+### 6.1 Start it
+
+**Console:** EC2 → **Instances** → select the RAGFlow instance → **Instance state** → **Start instance**. Wait for **Running** and a passed status check.
+
+### 6.2 Confirm the API port
+
+Connect to its **new** public address (it changes on each start; copy it from the console), with the key you already use for that machine.
+
+**RAGFlow.** Wait two minutes after the start. Expected: the RAGFlow containers are up, and one shows `9380->9380`. Add `sudo` if Docker asks for it.
+
+```bash
+docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+```
+
+If the port is not 9380, stop. If no containers run:
+
+```bash
+cd ~/ragflow/docker
+```
+
+```bash
+docker compose -f docker-compose.yml up -d
+```
+
+If `es01` keeps restarting (`tutorials/ragflow_intro.md`, Troubleshooting):
+
+```bash
+sudo sysctl -w vm.max_map_count=262144
+```
+
+**Web UI:** `asaf-ragflow-sg` has no inbound rule for the web UI. It has only SSH (port 22) from one home address. The web UI is expected to be reached through an SSH tunnel (not tested yet; to be confirmed in PR 16).
+
+**When your home address changes:** EC2 → **Security Groups** → `asaf-ragflow-sg` → **Edit inbound rules** → on the SSH row (port 22), set **Source** to **My IP** → **Save rules**. Change no other row. If SSH to this machine is blocked too, stop and decide first.
+
+### 6.3 Add the rule
+
+**Console** *(own)*
+
+1. EC2 → **Security Groups** → `asaf-ragflow-sg` → tab **Inbound rules** → **Edit inbound rules**.
+2. **Add rule**. **Type**: **Custom TCP**. **Port range**: `9380`. **Source**: **Custom**, type `asaf-issta-sg` and choose the group from the list. **Description**: `asaf-issta app`.
+3. Do not touch the other rows. Button **Save rules**.
+
+**Verify (laptop).** Expected: exactly one line, `9380` and `None` (the source is a group, not an address range).
+
+```bash
+aws ec2 describe-security-group-rules --filters "Name=group-id,Values=$(aws ec2 describe-security-groups --filters Name=group-name,Values=asaf-ragflow-sg --query 'SecurityGroups[0].GroupId' --output text)" --query "SecurityGroupRules[?ReferencedGroupInfo.GroupId=='$(aws ec2 describe-security-groups --filters Name=group-name,Values=asaf-issta-sg --query 'SecurityGroups[0].GroupId' --output text)'].[FromPort,CidrIpv4]" --output text
+```
+
+**Undo:** **Edit inbound rules** → **Delete** on the `asaf-issta app` row only → **Save rules**. **Stop:** block 11.
+
+---
+
+## Block 7: data.gov.il from the instance
+
+**Creates:** nothing. **Cost:** $0. **Undo:** nothing. *(own)*
+
+**Instance.** The same query the flight watcher sends. Expected: `HTTP 200`.
+
+```bash
+curl -sS --max-time 20 -A flight-watcher/1.0 -G https://data.gov.il/api/3/action/datastore_search --data-urlencode resource_id=e83f763b-b7d7-479e-b172-ae981ddc6de5 --data-urlencode 'filters={"CHOPER":"6H"}' --data-urlencode limit=1 -o /tmp/feed.json -w 'HTTP %{http_code}\n'
+```
+
+Expected: `True 1`.
+
+```bash
+python3 -c 'import json; a=json.load(open("/tmp/feed.json")); print(a["success"], len(a["result"]["records"]))'
+```
+
+If it is blocked: the demo uses the airline simulator, and the spec must say so. Success here does not prove it works from Lambda; PR 15 checks again.
+
+---
+
+## Block 8: RAGFlow over the private network
+
+**Creates:** one API key in your RAGFlow account (optional). **Cost:** $0 (RAGFlow is already running). **Undo:** delete that key in the RAGFlow UI. *(own)*
+
+**Laptop.** The private address of RAGFlow. Do not write it into the repo.
+
+```bash
+aws ec2 describe-instances --filters 'Name=instance.group-name,Values=asaf-ragflow-sg' --query 'Reservations[].Instances[].PrivateIpAddress' --output text
+```
+
+**Instance.**
+
+```bash
+read -rp 'RAGFlow private address: ' RAGFLOW_IP
+```
+
+Without a key. Expected: a JSON answer that refuses for lack of authorization. This proves the network path. A timeout means the rule or the containers are wrong.
+
+```bash
+curl -sS --max-time 10 "http://$RAGFLOW_IP:9380/api/v1/datasets"; echo
+```
+
+With a key. In the RAGFlow web UI: your avatar → **API** → create a new key. Then, on the **instance**, paste it at the hidden prompt (nothing appears while you paste):
+
+```bash
+read -rsp 'RAGFlow API key: ' RAGFLOW_KEY; echo
+```
+
+Expected: `0` and a number of datasets. `0` means success.
+
+```bash
+printf 'Authorization: Bearer %s\n' "$RAGFLOW_KEY" | curl -sS --max-time 10 -H @- "http://$RAGFLOW_IP:9380/api/v1/datasets" | python3 -c 'import json,sys; a=json.load(sys.stdin); print(a["code"], len(a.get("data") or []))'
+```
+
+```bash
+unset RAGFLOW_KEY
+```
+
+If the UI is unreachable, the check without a key is enough for PR 11.
+
+---
+
+## Block 9: the role's Bedrock and SQS permissions
+
+**Creates:** the AWS CLI on the instance. **Cost:** under 1 cent (one tiny model call). *(own)*
+
+### 9.1 Install the AWS CLI
+
+**Instance.**
+
+```bash
+sudo apt update
+```
+
+```bash
+sudo apt install -y unzip
+```
+
+```bash
+curl -sS https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o /tmp/awscliv2.zip
+```
+
+```bash
+unzip -q /tmp/awscliv2.zip -d /tmp
+```
+
+```bash
+sudo /tmp/aws/install
+```
+
+Expected: `aws-cli/2.…`
+
+```bash
+aws --version
+```
+
+### 9.2 Bedrock
+
+**Instance.** Expected: a short reply such as `OK`.
+
+```bash
+aws bedrock-runtime converse --region us-east-1 --model-id amazon.nova-pro-v1:0 --messages '[{"role":"user","content":[{"text":"Reply with OK"}]}]' --inference-config maxTokens=5 --query 'output.message.content[0].text' --output text
+```
+
+### 9.3 SQS
+
+The queues do not exist until PR 14, so this only partly proves the permission. The full test is in PR 14.
+
+**Instance.** Expected: an error that the queue **does not exist** (`NonExistentQueue`). `AccessDenied` means the policy is wrong.
+
+```bash
+aws sqs get-queue-url --region us-east-1 --queue-name asaf-issta-jobs
+```
+
+```bash
+aws sqs get-queue-url --region us-east-1 --queue-name asaf-issta-jobs-dlq
+```
+
+A name outside the policy. Expected: `AccessDenied`. If it also says "does not exist", SQS does not tell the two cases apart: note it and rely on PR 14.
+
+```bash
+aws sqs get-queue-url --region us-east-1 --queue-name asaf-issta-not-allowed
+```
+
+**Laptop.** Ask IAM whether the role may send to each queue. Expected: `allowed` for the first queue, then `implicitDeny` for the other. This needs no queue to exist.
+
+```bash
+ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+for Q in asaf-issta-jobs asaf-issta-not-allowed; do
+  aws iam simulate-principal-policy --policy-source-arn "arn:aws:iam::${ACCOUNT}:role/asaf-issta-ec2-role" --action-names sqs:SendMessage --resource-arns "arn:aws:sqs:us-east-1:${ACCOUNT}:$Q" --query 'EvaluationResults[0].EvalDecision' --output text
+done
+```
+
+**Undo:** `sudo rm -rf /usr/local/aws-cli /usr/local/bin/aws /usr/local/bin/aws_completer` (not needed; CD uses the CLI).
+
+---
+
+## Block 10: SES identity
+
+**Creates:** one verified email identity, tagged `asaf-issta-ses`, unless it already exists. **Cost:** $0. SES is in sandbox mode: it sends only to verified addresses. *(own)*
+
+**Laptop.** The **same** address as in block 3.
+
+```bash
+read -rp 'SES email address: ' SES_ADDRESS
+```
+
+Look first.
+
+```bash
+aws sesv2 get-email-identity --email-identity "$SES_ADDRESS" --query VerificationStatus --output text
+```
+
+| Answer | Do |
+|---|---|
+| `SUCCESS` | It existed before. Create nothing, tag nothing, **never delete it**. Go to the send test |
+| `NotFoundException` | Create it with the next command |
+| Anything else | It existed before but is not verified. Stop |
+
+Only after `NotFoundException`:
+
+```bash
+aws sesv2 create-email-identity --email-identity "$SES_ADDRESS" --tags Key=Name,Value=asaf-issta-ses
+```
+
+Open the mail from AWS and click the link.
+
+**Verify (laptop).** Expected: `SUCCESS`.
+
+```bash
+aws sesv2 get-email-identity --email-identity "$SES_ADDRESS" --query VerificationStatus --output text
+```
+
+**Instance.** Send one mail to yourself, using the role.
+
+```bash
+read -rp 'SES email address: ' SES_ADDRESS
+```
+
+Expected: a `MessageId`, and the mail arrives (look in spam too).
+
+```bash
+aws sesv2 send-email --region us-east-1 --from-email-address "$SES_ADDRESS" --destination "ToAddresses=$SES_ADDRESS" --content '{"Simple":{"Subject":{"Data":"asaf-issta test"},"Body":{"Text":{"Data":"Sent from the instance role."}}}}'
+```
+
+**Undo (laptop), only if this block created the identity:**
+
+```bash
+aws sesv2 delete-email-identity --email-identity "$SES_ADDRESS"
+```
+
+---
+
+## Block 11: end of a work session
+
+**Creates:** nothing. Stops the hourly charges. Still billed while stopped: the Elastic IP and both disks. *(own)*
+
+**Laptop.** Stop our instance. Expected: `stopping`.
+
+```bash
+aws ec2 stop-instances --instance-ids "$(aws ec2 describe-instances --filters Name=tag:Name,Values=asaf-issta-app Name=instance-state-name,Values=running --query 'Reservations[0].Instances[0].InstanceId' --output text)" --query 'StoppingInstances[].CurrentState.Name' --output text
+```
+
+Stop RAGFlow. Expected: `stopping`.
+
+```bash
+aws ec2 stop-instances --instance-ids "$(aws ec2 describe-instances --filters Name=instance.group-name,Values=asaf-ragflow-sg Name=instance-state-name,Values=running --query 'Reservations[0].Instances[0].InstanceId' --output text)" --query 'StoppingInstances[].CurrentState.Name' --output text
+```
+
+**Verify.** Wait a minute. Expected: `stopped` twice.
+
+```bash
+aws ec2 describe-instances --filters Name=tag:Name,Values=asaf-issta-app --query 'Reservations[].Instances[].State.Name' --output text
+```
+
+```bash
+aws ec2 describe-instances --filters Name=instance.group-name,Values=asaf-ragflow-sg --query 'Reservations[].Instances[].State.Name' --output text
+```
+
+**Undo (next session):** **Console** → **Instances** → select both → **Instance state** → **Start instance**.
+
+Both instances must be started again within **15 days** of a stop.
+
+---
+
+## Results (PR 11)
+
+Fill in "pass" or "fail" and a short note. No addresses, IDs or keys.
+
+| Check | Result | Date | Note |
+|---|---|---|---|
+| Block 0: permissions | pass | 07-12-2026 | Dry runs and IAM simulation allowed; names were free; one RAGFlow instance found |
+| Block 7: data.gov.il from AWS | pass | 07-12-2026 | HTTP 200, success True, 1 record. Checked from EC2, not yet from Lambda |
+| Block 8: RAGFlow privately | pass | 07-12-2026 | Without a key, the private address answered 401 "Missing Authorization header". Key check left for PR 16 |
+| Block 9: Bedrock | pass | 07-12-2026 | Nova Pro answered OK using the instance role |
+| Block 9: SQS (partial) | pass | 07-12-2026 | All three names answered NonExistentQueue, including the name outside the policy. IAM simulation: allowed for asaf-issta-jobs, implicitDeny for the other name. Full test in PR 14 |
+| Block 10: SES send | pass | 07-12-2026 | Mail sent from the instance with the role and received |
