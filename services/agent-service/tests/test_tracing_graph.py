@@ -119,7 +119,7 @@ def test_the_numbers_of_every_span_for_the_real_flight_565_job(settings, traced)
     assert output_of(traced.named("rank")) == {"candidates_per_case": {"1": 4, "2": 4}}
     assert input_of(traced.named("choose")) == {"cases": 2, "candidates": 8}
     assert output_of(traced.named("choose")) == {
-        "source": "model", "reason": "none", "cases_with_option": 2, **totals,
+        "source": "model", "reason": "none", "attempts": 1, "cases_with_option": 2, **totals,
     }
     assert input_of(traced.named("hold")) == {"cases_with_option": 2}
     assert output_of(traced.named("hold")) == {"holds": 3, "cases_without_option": 0}

@@ -158,6 +158,7 @@ _OUTPUTS: dict[str, Callable[[dict], dict]] = {
     "choose": lambda s: {
         "source": s["choice"].source,
         "reason": s["choice"].reason or "none",
+        "attempts": s["choice"].attempts,
         "cases_with_option": _cases_with_option(s),
         **_costs(s["choice"]),
     },

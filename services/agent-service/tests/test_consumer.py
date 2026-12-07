@@ -269,11 +269,11 @@ def test_a_failing_handler_does_not_kill_the_thread(sqs, settings):
 
 
 # ---------------------------------------------------------------- the visibility timeout (PR 7.7)
-def test_the_default_visibility_timeout_is_120_seconds():
+def test_the_default_visibility_timeout_is_150_seconds():
     # A job with the model path (allocation + explanations) can take about 87 s: the message must stay hidden longer.
     import inspect
 
     from app.consumer import VISIBILITY_TIMEOUT_SECONDS, Consumer
 
-    assert VISIBILITY_TIMEOUT_SECONDS == 120
-    assert inspect.signature(Consumer.__init__).parameters["visibility_timeout"].default == 120
+    assert VISIBILITY_TIMEOUT_SECONDS == 150
+    assert inspect.signature(Consumer.__init__).parameters["visibility_timeout"].default == 150

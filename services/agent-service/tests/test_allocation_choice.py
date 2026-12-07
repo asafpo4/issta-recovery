@@ -272,14 +272,14 @@ def test_no_cases_means_no_model_call():
     assert llm.prompts == []
 
 
-def test_a_bad_answer_is_not_asked_again():
+def test_a_bad_answer_is_asked_again_only_once():
     problem = example_problem()
-    llm = FakeLlm(["not json", VALID_EXAMPLE])  # the second answer would be good, but it is never asked
+    llm = FakeLlm(["not json", "not json", VALID_EXAMPLE])  # the third answer would be good, but is never asked
 
     choice = choose_allocation(problem, facts_for(problem), llm)
 
     assert choice.reason == "parse_error"
-    assert len(llm.prompts) == 1
+    assert len(llm.prompts) == 2
 
 
 def test_the_fallback_equals_allocate_for_every_reason():

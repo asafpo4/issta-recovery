@@ -92,7 +92,7 @@ flowchart LR
 | Off the happy path | Behavior |
 |---|---|
 | Feed down, or a flight missing | Retry next run; missing never means cancelled |
-| Bedrock fails twice, bad allocation | Code's plan: by stake, larger booking, then number |
+| Bedrock fails twice; bad allocation, one retry | Code's plan: by stake, larger booking, then number |
 | Bad AI text (after one retry), RAGFlow down | Fixed template with law sections |
 | Hold conflict | Next candidate; if none: refund plus contact email |
 | `OPEN` over 10 min | Contact email; late offers ignored |

@@ -276,7 +276,7 @@ def test_the_choose_span_gets_the_four_totals_and_nothing_per_booking():
     output = summarize_node_output("choose", {"choice": choice})
 
     assert output == {
-        "source": "fallback", "reason": "worse_cost", "cases_with_option": 2,
+        "source": "fallback", "reason": "worse_cost", "attempts": 2, "cases_with_option": 2,
         "fallback_hotel_cost": 0.0, "model_hotel_cost": 600.0,
         "fallback_total_cost": 0.0, "model_total_cost": 600.0,
     }

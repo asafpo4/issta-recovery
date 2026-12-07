@@ -146,7 +146,7 @@ def allocate(problem: AllocationProblem) -> Allocation:
     return by_priority
 
 
-def _flight_text(flight: FlightKey) -> str:
+def flight_text(flight: FlightKey) -> str:
     return f"{flight.flight_number} {flight.direction} {flight.scheduled_time:%Y-%m-%dT%H:%MZ}"
 
 
@@ -184,9 +184,9 @@ def check_allocation(problem: AllocationProblem, allocation: Allocation) -> list
         candidates = set(known[case_id].candidates)
         for flight in dict.fromkeys(options):  # each flight once, in order
             if flight not in free:
-                violations.append(f"unknown flight: case {case_id} has flight {_flight_text(flight)}")
+                violations.append(f"unknown flight: case {case_id} has flight {flight_text(flight)}")
             elif flight not in candidates:
-                violations.append(f"not a candidate: case {case_id} has flight {_flight_text(flight)}")
+                violations.append(f"not a candidate: case {case_id} has flight {flight_text(flight)}")
         if len(options) > MAX_OPTIONS:
             violations.append(f"too many options: case {case_id} has {len(options)}")
         if len(set(options)) < len(options):
@@ -205,7 +205,7 @@ def check_allocation(problem: AllocationProblem, allocation: Allocation) -> list
                     used_first[flight] += passengers
     for flight in sorted(used_all, key=_flight_order):
         if used_all[flight] > free[flight]:
-            violations.append(f"over free seats: flight {_flight_text(flight)}")
+            violations.append(f"over free seats: flight {flight_text(flight)}")
 
     # Checks 9 and 10: "could have had a first option". A case with no option, and a candidate of its
     # own that still fits (9) in the seats left after all the options, or (10) in the seats left after

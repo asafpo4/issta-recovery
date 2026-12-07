@@ -151,6 +151,7 @@ def make_state():
         "choice": SimpleNamespace(
             source="fallback",
             reason="llm_error:other",
+            attempts=1,
             allocation=SimpleNamespace(cases=[SimpleNamespace(options=[1, 2]), SimpleNamespace(options=[])]),
         ),
         "held": SimpleNamespace(cases=[SimpleNamespace(options=(option, option)), SimpleNamespace(options=())]),
@@ -164,7 +165,7 @@ EXPECTED_KEYS = {
     "post_no_offers": ({"open"}, {"posted"}),
     "search_blocks": ({"open"}, {"blocks"}),
     "rank": ({"open", "blocks"}, {"candidates_per_case"}),
-    "choose": ({"cases", "candidates"}, {"source", "reason", "cases_with_option"}),
+    "choose": ({"cases", "candidates"}, {"source", "reason", "attempts", "cases_with_option"}),
     "hold": ({"cases_with_option"}, {"holds", "cases_without_option"}),
     "post_offers": ({"cases"}, {"posted", "offers_total"}),
 }
@@ -188,7 +189,7 @@ def test_the_summaries_hold_the_planned_numbers():
     assert tracing.summarize_node_output("rank", state) == {"candidates_per_case": {"1": 2, "2": 1}}
     assert tracing.summarize_node_input("choose", state) == {"cases": 2, "candidates": 3}
     assert tracing.summarize_node_output("choose", state) == {
-        "source": "fallback", "reason": "llm_error:other", "cases_with_option": 1}
+        "source": "fallback", "reason": "llm_error:other", "attempts": 1, "cases_with_option": 1}
     assert tracing.summarize_node_input("hold", state) == {"cases_with_option": 1}
     assert tracing.summarize_node_output("hold", state) == {"holds": 2, "cases_without_option": 1}
     # offers_total = the held alternatives plus one refund per case

@@ -5,8 +5,10 @@ at least as many passengers as allocate(), and with the same number of passenger
 cost plus compensation of the first choices). People come before money. In every other case the deterministic allocate() is used,
 and the reason is a fixed code (it never holds the model's text, a flight number or a violation text).
 
-The model is not asked again after a bad answer: the client already retries once on a timeout or throttling,
-and with temperature 0 a second ask of the same prompt gives the same answer.
+A rejected ANSWER (parse_error, check_failed, worse_coverage, worse_cost) is asked once more, with the same
+prompt plus that answer and what was wrong with it (the added text is what makes a second answer different at
+temperature 0). The second answer goes through the same checks. A failed CALL is not asked again here: the
+client already retries once on a timeout or throttling.
 """
 
 import logging
@@ -23,7 +25,14 @@ from app.allocation import (
     covered_passengers,
 )
 from app.llm import LlmClient, LlmError
-from app.llm_allocation import AllocationParseError, CandidateFacts, CaseFacts, build_prompt, parse_allocation
+from app.llm_allocation import (
+    AllocationParseError,
+    CandidateFacts,
+    CaseFacts,
+    build_prompt,
+    parse_allocation,
+    retry_prompt,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +64,7 @@ class AllocationChoice:
     allocation: Allocation
     source: Literal["model", "fallback"]
     reason: ReasonCode | None  # None exactly when source is "model"
+    attempts: int = 0  # model calls made for this choice: 0, 1 or 2
     # For the trace only. None: not known (no case facts, no usable model answer, or a saved plan).
     fallback_hotel_cost: Decimal | None = None
     fallback_total_cost: Decimal | None = None
@@ -84,6 +94,39 @@ def _fall_back(fallback: Allocation, reason: ReasonCode, detail: str = "") -> Al
     return AllocationChoice(allocation=fallback, source="fallback", reason=reason)
 
 
+def _judge(
+    problem: AllocationProblem,
+    facts: dict[tuple[int, FlightKey], CandidateFacts],
+    answer: str,
+    fallback: Allocation,
+    case_facts: dict[int, CaseFacts] | None,
+) -> tuple[AllocationChoice, list[str]]:
+    """Every check of one answer. Returns the choice and the rule violations (only for check_failed)."""
+
+    def rejected(reason: ReasonCode, violations: list[str] = [], **costs):
+        return AllocationChoice(allocation=fallback, source="fallback", reason=reason, **costs), violations
+
+    try:
+        proposed = parse_allocation(answer, problem)
+    except AllocationParseError:
+        return rejected("parse_error")
+    violations = check_allocation(problem, proposed)
+    if violations:
+        return rejected("check_failed", violations)
+    costs = {}
+    if case_facts is not None:
+        costs["model_hotel_cost"], costs["model_total_cost"] = total_costs(proposed, facts, case_facts)
+    served, fallback_served = covered_passengers(proposed, problem), covered_passengers(fallback, problem)
+    if served < fallback_served:
+        return rejected("worse_coverage", **costs)
+    if costs and served == fallback_served and costs["model_total_cost"] > total_costs(fallback, facts, case_facts)[1]:
+        return rejected("worse_cost", **costs)
+    # The holds follow the same order as the fallback's plan.
+    turns = {entry.case_id: entry.turn for entry in fallback.cases}
+    proposed = Allocation(cases=[e.model_copy(update={"turn": turns[e.case_id]}) for e in proposed.cases])
+    return AllocationChoice(allocation=proposed, source="model", reason=None, **costs), []
+
+
 def _from_model(
     problem: AllocationProblem,
     facts: dict[tuple[int, FlightKey], CandidateFacts],
@@ -91,33 +134,26 @@ def _from_model(
     fallback: Allocation,
     case_facts: dict[int, CaseFacts] | None,
 ) -> AllocationChoice:
-    """The model path. Every failure it can name returns the fallback with its code."""
+    """The model path: one question, and one more if the answer is rejected."""
     try:
         prompt = build_prompt(problem, facts, case_facts)
     except ValueError:
         return _fall_back(fallback, "prompt_error")
-    try:
-        answer = llm.complete(prompt)
-    except LlmError as exc:
-        return _fall_back(fallback, LLM_REASON[exc.kind])
-    try:
-        proposed = parse_allocation(answer, problem)
-    except AllocationParseError:
-        return _fall_back(fallback, "parse_error")
-    if check_allocation(problem, proposed):
-        return _fall_back(fallback, "check_failed")
-    costs = {}
-    if case_facts is not None:
-        costs["model_hotel_cost"], costs["model_total_cost"] = total_costs(proposed, facts, case_facts)
-    served, fallback_served = covered_passengers(proposed, problem), covered_passengers(fallback, problem)
-    if served < fallback_served:
-        return replace(_fall_back(fallback, "worse_coverage"), **costs)
-    if costs and served == fallback_served and costs["model_total_cost"] > total_costs(fallback, facts, case_facts)[1]:
-        return replace(_fall_back(fallback, "worse_cost"), **costs)
-    # The holds follow the same order as the fallback's plan.
-    turns = {entry.case_id: entry.turn for entry in fallback.cases}
-    proposed = Allocation(cases=[e.model_copy(update={"turn": turns[e.case_id]}) for e in proposed.cases])
-    return AllocationChoice(allocation=proposed, source="model", reason=None, **costs)
+    question = prompt
+    for attempt in (1, 2):
+        try:
+            answer = llm.complete(question)
+        except LlmError as exc:
+            return replace(_fall_back(fallback, LLM_REASON[exc.kind]), attempts=attempt)
+        choice, violations = _judge(problem, facts, answer, fallback, case_facts)
+        choice = replace(choice, attempts=attempt)
+        if choice.source == "model":
+            return choice
+        if attempt == 1:
+            logger.info("model answer rejected: %s, asking once more", choice.reason)
+            question = retry_prompt(prompt, answer, choice.reason, problem, violations)
+    logger.warning("allocation fell back: %s", choice.reason)
+    return choice
 
 
 def choose_allocation(

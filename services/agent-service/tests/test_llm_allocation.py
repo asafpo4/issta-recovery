@@ -99,6 +99,10 @@ Per candidate: "nights_lost" and "extra_nights" are hotel nights; "hotel_cost" a
 {"flights":[{"id":"F1","free":6},{"id":"F2","free":3}],"cases":[{"case_id":11,"passengers":4,"free_cancel":true,"no_flight_cost":0,"candidates":[{"flight":"F1","exempt":true,"same_day":true,"shift_minutes":165,"nights_lost":0,"extra_nights":0,"hotel_cost":0,"compensation":0},{"flight":"F2","exempt":false,"same_day":true,"shift_minutes":285,"nights_lost":0,"extra_nights":0,"hotel_cost":0,"compensation":0}]},{"case_id":12,"passengers":2,"free_cancel":true,"no_flight_cost":0,"candidates":[{"flight":"F1","exempt":true,"same_day":true,"shift_minutes":165,"nights_lost":0,"extra_nights":0,"hotel_cost":0,"compensation":0},{"flight":"F2","exempt":false,"same_day":true,"shift_minutes":285,"nights_lost":0,"extra_nights":0,"hotel_cost":0,"compensation":0}]}]}
 </data>
 
+CHECK BEFORE YOU ANSWER
+For every flight, add the passengers of all the choices on it, first and second. The sum must not be above its "free". If it is, change the choices.
+Example: a flight with "free" 2 takes only one booking of 2 passengers, never two.
+
 ANSWER FORMAT
 Reply with one JSON object and nothing else: no explanation, no text around it, no code fence.
 {"cases":[{"case_id":<number>,"options":["F1","F2"]}, ...]}

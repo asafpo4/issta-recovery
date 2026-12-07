@@ -15,7 +15,14 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from app.allocation import Allocation, AllocationProblem, CaseAllocation, FlightKey, priority_order
+from app.allocation import (
+    Allocation,
+    AllocationProblem,
+    CaseAllocation,
+    FlightKey,
+    flight_text,
+    priority_order,
+)
 from app.ranking import RankedCandidate
 
 MAX_ANSWER_CHARS = 200_000  # a real answer is a few hundred characters; anything longer is not ours
@@ -87,10 +94,45 @@ Per candidate: "nights_lost" and "extra_nights" are hotel nights; "hotel_cost" a
 PROMPT_AFTER_DATA = """
 </data>
 
+CHECK BEFORE YOU ANSWER
+For every flight, add the passengers of all the choices on it, first and second. The sum must not be above its "free". If it is, change the choices.
+Example: a flight with "free" 2 takes only one booking of 2 passengers, never two.
+
 ANSWER FORMAT
 Reply with one JSON object and nothing else: no explanation, no text around it, no code fence.
 {"cases":[{"case_id":<number>,"options":["F1","F2"]}, ...]}
 "options" has 0, 1 or 2 flight ids from that case's candidates, first choice first."""
+
+
+# The retry (one only): the same prompt, the rejected answer, and a fixed text that says what was wrong.
+MAX_PREVIOUS_ANSWER_CHARS = 4_000  # a real answer is far shorter; a runaway one must not fill the prompt
+
+RETRY_PROBLEMS = {
+    "parse_error": "It could not be read: it is not exactly one JSON object in the answer format, "
+                   "or it names a case or a flight id that is not in the data.",
+    "check_failed": "It broke these rules:",
+    "worse_coverage": "It follows the rules, but fewer passengers get a first choice than is possible.",
+    "worse_cost": "It follows the rules, but its first choices cost more than necessary. Give scarce seats "
+                  "to the cases whose cost would rise the most without them.",
+}
+
+
+def retry_prompt(
+    prompt: str, answer: str, reason: str, problem: AllocationProblem, violations: list[str]
+) -> str:
+    """The second and last question. The violations name flights by their labels, as the data does."""
+    lines = []
+    for violation in violations:
+        for flight, label in _labels(problem).items():
+            violation = violation.replace(flight_text(flight), label)
+        lines.append(f"- {violation}")
+    wrong = "\n".join([RETRY_PROBLEMS[reason], *lines])
+    return (
+        f"{prompt}\n\nYOUR PREVIOUS ANSWER WAS REJECTED\n"
+        f"<previous_answer>\n{answer[:MAX_PREVIOUS_ANSWER_CHARS]}\n</previous_answer>\n"
+        f"{wrong}\n"
+        "Answer again, following all the rules and the answer format."
+    )
 
 
 def _flight_order(flight: FlightKey) -> tuple:
