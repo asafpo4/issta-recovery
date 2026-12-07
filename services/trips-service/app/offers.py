@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 import psycopg
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
+from app.feed import DELAY_5H
 from app.messages import notification_text
 
 MAX_EXPLANATION_CHARS = 1500
@@ -58,6 +59,7 @@ class AlternativeOffer(_Strict):
     hold_id: int = Field(strict=True, ge=1)  # the id of the hold in suppliers-sim
     compensation_amount: Money
     expires_at: AwareDatetime
+    half_compensation: bool = Field(False, strict=True)  # section 6(b)
 
     _utc = field_validator("scheduled_time", "expires_at")(_must_be_utc)
 
@@ -143,7 +145,11 @@ def _store(
     if row is None:
         raise CaseNotFound()
     status = row[0]
-    if conn.execute("SELECT 1 FROM notification WHERE case_id = %s", (case_id,)).fetchone():
+    # An OPEN case may have a notice from before (a replaced delay of 2h): it is not "already answered".
+    # INFORMED is not in this check, so it reaches the CaseConflict test below.
+    if status not in ("OPEN", "INFORMED") and conn.execute(
+        "SELECT 1 FROM notification WHERE case_id = %s", (case_id,)
+    ).fetchone():
         return StoreResult(status="duplicate")  # a queue redelivery: change nothing, even if the offers expired
 
     # 2. Who may get offers.
@@ -153,6 +159,19 @@ def _store(
     refund = next((o for o in offers if isinstance(o, RefundOffer)), None)
     if any(o.expires_at <= now for o in alternatives):
         raise OfferExpired()
+
+    # A delayed flight: trips-service writes the text itself (fixed rights), so no explanation from the agent is kept.
+    disruption_type, *delayed = conn.execute(
+        """
+        SELECT d.type, f.flight_number, f.direction, f.airport_code, d.new_time
+        FROM case_ c JOIN disruption d ON d.id = c.disruption_id JOIN flight f ON f.id = d.flight_id
+        WHERE c.id = %s
+        """,
+        (case_id,),
+    ).fetchone()
+    delayed = tuple(delayed) if disruption_type == DELAY_5H else None
+    if delayed:
+        explanation = None
 
     # 3. The token: only for a case with offers. It lives as long as the longest hold.
     token = token_expires_at = None
@@ -168,10 +187,11 @@ def _store(
     for offer in alternatives:
         conn.execute(
             """
-            INSERT INTO offer (case_id, kind, flight_id, hold_id, compensation_amount, expires_at)
-            VALUES (%s, 'ALTERNATIVE', %s, %s, %s, %s)
+            INSERT INTO offer (case_id, kind, flight_id, hold_id, compensation_amount, expires_at, half_compensation)
+            VALUES (%s, 'ALTERNATIVE', %s, %s, %s, %s, %s)
             """,
-            (case_id, _flight_id(conn, offer), str(offer.hold_id), offer.compensation_amount, offer.expires_at),
+            (case_id, _flight_id(conn, offer), str(offer.hold_id), offer.compensation_amount, offer.expires_at,
+             offer.half_compensation),
         )
     if refund:
         conn.execute(
@@ -188,7 +208,7 @@ def _store(
     link = f"{base_url.rstrip('/')}/offers/{token}" if token else None
     conn.execute(
         "INSERT INTO notification (case_id, channel, body) VALUES (%s, 'email', %s)",
-        (case_id, notification_text(alternatives, refund, link, explanation)),
+        (case_id, notification_text(alternatives, refund, link, explanation, delayed)),
     )
     return StoreResult(status="stored", case_status=new_status)
 

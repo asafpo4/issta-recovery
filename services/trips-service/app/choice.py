@@ -14,6 +14,7 @@ import httpx2
 import psycopg
 
 from app.agent import AgentError, post_execute
+from app.feed import DELAY_5H
 from app.messages import confirmation_text_alternative, confirmation_text_refund
 
 log = logging.getLogger(__name__)
@@ -61,40 +62,43 @@ def _complete(conn: psycopg.Connection, case_id: int) -> bool:
         return True  # another request finished it first
     booking_id, disruption_id, offer_id = row
 
-    kind, flight_id, refund, compensation, number, direction, airport, when = conn.execute(
+    kind, flight_id, refund, compensation, number, direction, airport, when, half = conn.execute(
         """
         SELECT o.kind, o.flight_id, o.refund_amount, o.compensation_amount,
-               f.flight_number, f.direction, f.airport_code, f.scheduled_time
+               f.flight_number, f.direction, f.airport_code, f.scheduled_time, o.half_compensation
         FROM offer o LEFT JOIN flight f ON f.id = o.flight_id
         WHERE o.id = %s
         """,
         (offer_id,),
     ).fetchone()
-    # The leg of this booking that was on the disrupted flight. Step 3.4 already set it to 'cancelled'.
+    # The leg of this booking that was on the disrupted flight: 'cancelled', or 'time_changed' for a delay.
     leg_row = conn.execute(
-        "SELECT s.leg FROM segment s JOIN disruption d ON d.flight_id = s.flight_id "
+        "SELECT s.leg, d.type FROM segment s JOIN disruption d ON d.flight_id = s.flight_id "
         "WHERE d.id = %s AND s.booking_id = %s",
         (disruption_id, booking_id),
     ).fetchone()
     if leg_row is None:
         return False
-    leg = leg_row[0]
+    leg, disruption_type = leg_row
 
     if kind == "ALTERNATIVE":
-        # The same leg now flies on the chosen flight. 'cancelled' is required: a segment in another state
-        # is not what this choice was made for.
+        # The same leg now flies on the chosen flight. A segment in another state is not what this choice
+        # was made for.
         changed = conn.execute(
             "UPDATE segment SET flight_id = %s, status = 'confirmed' "
-            "WHERE booking_id = %s AND leg = %s AND status = 'cancelled'",
+            "WHERE booking_id = %s AND leg = %s AND status IN ('cancelled', 'time_changed')",
             (flight_id, booking_id, leg),
         ).rowcount
         if changed != 1:
             return False
-        text = confirmation_text_alternative(number, direction, airport, when, compensation)
+        text = confirmation_text_alternative(number, direction, airport, when, compensation, half)
     else:
+        # A refunded traveler does not fly this leg: 'cancelled' also frees its seat in the count of sold seats.
         if not conn.execute(
-            "SELECT 1 FROM segment WHERE booking_id = %s AND leg = %s AND status = 'cancelled'", (booking_id, leg)
-        ).fetchone():
+            "UPDATE segment SET status = 'cancelled' "
+            "WHERE booking_id = %s AND leg = %s AND status IN ('cancelled', 'time_changed')",
+            (booking_id, leg),
+        ).rowcount:
             return False
         if leg == "outbound":
             # Spec: before the trip the return seat is cancelled. Only a 'confirmed' return changes.
@@ -103,7 +107,7 @@ def _complete(conn: psycopg.Connection, case_id: int) -> bool:
                 (booking_id,),
             )
         conn.execute("UPDATE booking SET status = 'REFUNDED' WHERE id = %s", (booking_id,))
-        text = confirmation_text_refund(refund, compensation)
+        text = confirmation_text_refund(refund, compensation, delayed=disruption_type == DELAY_5H)
 
     conn.execute("INSERT INTO notification (case_id, channel, body) VALUES (%s, 'email', %s)", (case_id, text))
     return True

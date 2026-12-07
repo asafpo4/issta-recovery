@@ -16,6 +16,15 @@ NONE = "NONE"  # no row says cancelled (a delay is only measured here; PR 9 acts
 
 FEED_CANCELED = "CANCELED"  # the feed's own spelling, with one L
 
+# What a merged flight means for the traveler (spec section 3). These are also the stored disruption types.
+DELAY_2H = "DELAY_2H"  # a delay of 2h to under 5h: rights message, no offers
+DELAY_5H = "DELAY_5H"  # a delay of 5h to under 8h: offers and refund
+DELAY_5H_DEPARTED = "DELAY_5H_DEPARTED"  # the same, learned after the new departure time: contact, no offers
+EARLY = "EARLY"  # a departure more than 5h earlier: rights message and a contact
+TWO_HOURS = 120  # minutes; 2h exactly is a delay of 2h or more
+FIVE_HOURS = 300  # minutes; 5h exactly is the 5h band
+EIGHT_HOURS = 480  # minutes; 8h exactly counts as a cancellation
+
 AIRLINE_PREFIX = "6H"
 NUMBER_SHAPE = re.compile(r"[0-9]{1,4}")
 
@@ -99,3 +108,28 @@ def normalize(rows: list[Any]) -> tuple[list[FeedFlight], int]:
         delay = max((d for _, d in seen if d is not None), default=0)
         flights.append(FeedFlight(number, direction, scheduled, verdict, delay))
     return sorted(flights, key=lambda f: (f.scheduled_time, f.flight_number, f.direction)), skipped
+
+
+def classify(flight: FeedFlight) -> str | None:
+    """The kind of a merged flight, or None when nothing is stored (a delay under 2h, an early departure of 5h or less).
+
+    A conflict and a cancelled status keep their meaning. A delay of 8h or more counts as a cancellation (spec section 3).
+    """
+    if flight.verdict == CONFLICT:
+        return CONFLICT
+    if flight.verdict == CANCELLED or flight.delay_minutes >= EIGHT_HOURS:
+        return CANCELLED
+    if flight.delay_minutes >= FIVE_HOURS:
+        return DELAY_5H
+    if flight.delay_minutes >= TWO_HOURS:
+        return DELAY_2H
+    if flight.delay_minutes < -FIVE_HOURS:  # strictly more than 5h early
+        return EARLY
+    return None
+
+
+def departed_kind(kind: str, new_time: datetime | None, now: datetime) -> str:
+    """"Already departed" means the NEW departure time has passed: a late flight's passengers wait after the old one."""
+    if kind == DELAY_5H and new_time <= now:
+        return DELAY_5H_DEPARTED
+    return kind

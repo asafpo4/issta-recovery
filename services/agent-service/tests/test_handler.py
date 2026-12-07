@@ -126,9 +126,12 @@ def build(settings, suppliers, trips, amounts=None):
                         lambda: NOW)
 
 
-def alt(flight, hold_id, compensation, expires, when):
-    return {"kind": "ALTERNATIVE", "flight_number": flight, "direction": "D", "airport_code": "ATH",
+def alt(flight, hold_id, compensation, expires, when, half=False):
+    body = {"kind": "ALTERNATIVE", "flight_number": flight, "direction": "D", "airport_code": "ATH",
             "scheduled_time": when, "hold_id": hold_id, "compensation_amount": compensation, "expires_at": expires}
+    if half:  # section 6(b): the key is sent only for a halved alternative
+        body["half_compensation"] = True
+    return body
 
 
 def without_explanation(body):
@@ -164,7 +167,7 @@ def test_real_numbers_case_1_outbound_two_passengers(settings):
 
     assert without_explanation(trips.body(1)) == {"offers": [
         alt("569", 1, "0.00", "2026-12-03T12:00:00Z", "2026-12-03T15:45:00Z"),
-        alt("563", 3, "3060.00", "2026-12-03T05:10:00Z", "2026-12-03T08:10:00Z"),
+        alt("563", 3, "1530.00", "2026-12-03T05:10:00Z", "2026-12-03T08:10:00Z", half=True),  # 8h10 earlier: half
         refund("1840.00", "0.00"),  # 920 x 2; compensation 0 because the held 569 is exempt (Q1)
     ]}
 
@@ -174,7 +177,7 @@ def test_real_numbers_case_2_return_one_passenger_gets_half_the_refund(settings)
 
     assert without_explanation(trips.body(2)) == {"offers": [
         alt("569", 2, "0.00", "2026-12-03T12:00:00Z", "2026-12-03T15:45:00Z"),
-        alt("563", 4, "1530.00", "2026-12-03T05:10:00Z", "2026-12-03T08:10:00Z"),
+        alt("563", 4, "765.00", "2026-12-03T05:10:00Z", "2026-12-03T08:10:00Z", half=True),
         refund("460.00", "0.00"),  # 920 x 1 x 1/2
     ]}
 
@@ -237,8 +240,8 @@ def test_a_return_leg_halves_the_refund_but_not_the_compensation(settings):
     build(settings, FakeSuppliers(only_563), trips)(job([case(1, 1, leg="return")]))
 
     assert without_explanation(trips.body(1)) == {"offers": [
-        alt("563", 1, "1530.00", "2026-12-03T05:10:00Z", "2026-12-03T08:10:00Z"),
-        refund("460.00", "1530.00"),  # no exempt alternative: the band's full compensation, not halved
+        alt("563", 1, "765.00", "2026-12-03T05:10:00Z", "2026-12-03T08:10:00Z", half=True),
+        refund("460.00", "1530.00"),  # the refund keeps the full compensation (the band's amount), never halved
     ]}
 
 

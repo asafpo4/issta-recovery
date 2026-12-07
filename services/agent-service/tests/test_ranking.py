@@ -336,8 +336,12 @@ def test_real_ranking_for_each_band(notice_before, exempt_by_number):
     for r in result:
         if r.exempt:
             assert r.compensation_amount == Decimal(0)
+        elif r.block.flight_number == "563":  # 8h10 earlier: an earlier arrival is no delay, so half (6(b))
+            assert r.compensation_amount == Decimal("1530")
+            assert r.half is True
         else:
             assert r.compensation_amount == Decimal("3060")
+            assert r.half is False
 
 
 @pytest.mark.parametrize("arrangement", list(permutations(range(4))))

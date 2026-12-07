@@ -4,17 +4,20 @@ no model, no clock.
 Spec line 61: "Ranked: no compensation owed, then same day, then the rest."
 Three groups, in this order:
   1. exempt: the alternative fits the window of the notice band, so no compensation is owed;
-  2. same day: not exempt, but on the same Israel calendar day as the cancelled flight;
+  2. same day: not exempt, on the same Israel calendar day as the cancelled flight;
   3. the rest.
 Inside a group the smaller absolute departure shift comes first, then the earlier scheduled time,
 then the flight number in ascending order.
 
-Not here: half compensation (section 6(b), PR 9), allocation (4.6), holds (4.7). The list is never cut.
+Half compensation (section 6(b)) changes only the amount, never the order: a half alternative is ranked
+exactly like a full one with the same group and shift.
+
+Not here: allocation (4.6), holds (4.7). The list is never cut.
 """
 
 from dataclasses import dataclass
 from datetime import timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from app.jobs import Flight
 from app.rules.cancellation import ISRAEL_TZ, AlternativeWindow, CancellationAmounts
@@ -24,10 +27,11 @@ from app.suppliers import SeatBlock
 @dataclass(frozen=True)
 class RankedCandidate:
     block: SeatBlock
-    compensation_amount: Decimal  # NIS: 0 if exempt, else the case's full compensation amount
+    compensation_amount: Decimal  # NIS: 0 if exempt, half under 6(b), else the full amount
     exempt: bool
     same_day: bool  # the date in Israel equals the cancelled flight's date (also for exempt ones)
     departure_shift: timedelta  # block.scheduled_time - cancelled.scheduled_time; negative = earlier
+    half: bool = False  # compensation_amount is half of the full amount (section 6(b))
 
 
 def departure_shift(cancelled: Flight, block: SeatBlock) -> timedelta:
@@ -48,6 +52,13 @@ def is_exempt(shift: timedelta, window: AlternativeWindow | None) -> bool:
     if window is None:
         return True
     return -window.max_earlier_departure <= shift <= window.max_later_arrival
+
+
+def is_half(shift: timedelta, exempt: bool, amounts: CancellationAmounts) -> bool:
+    """Section 6(b). Inclusive; an earlier arrival is no delay, so any negative shift is inside the limit."""
+    if exempt or amounts.half_max_late is None:
+        return False
+    return shift <= amounts.half_max_late
 
 
 def is_same_day(cancelled: Flight, block: SeatBlock) -> bool:
@@ -87,13 +98,20 @@ def rank_candidates(
     for block in candidates:
         shift = departure_shift(cancelled, block)
         exempt = is_exempt(shift, amounts.alternative_window)
+        half = is_half(shift, exempt, amounts)
+        compensation = amounts.compensation_amount
+        if exempt:
+            compensation = Decimal(0)
+        elif half:
+            compensation = (compensation / 2).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         ranked.append(
             RankedCandidate(
                 block=block,
-                compensation_amount=Decimal(0) if exempt else amounts.compensation_amount,
+                compensation_amount=compensation,
                 exempt=exempt,
                 same_day=is_same_day(cancelled, block),
                 departure_shift=shift,
+                half=half,
             )
         )
     # sorted() builds a new list and leaves "ranked" as it is.

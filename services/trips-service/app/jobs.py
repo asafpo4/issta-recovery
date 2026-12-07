@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 JOB_VERSION = 1
 
 READ_DISRUPTION = """
-    SELECT d.id, d.type, d.notice_at, f.flight_number, f.direction, f.airport_code, f.scheduled_time
+    SELECT d.id, d.type, d.notice_at, d.new_time, f.flight_number, f.direction, f.airport_code, f.scheduled_time
     FROM disruption d
     JOIN flight f ON f.id = d.flight_id
     WHERE d.id = %s
@@ -66,8 +66,8 @@ def build_job(conn: psycopg.Connection, disruption_id: int) -> dict[str, Any]:
     with conn.transaction():
         disruption = conn.execute(READ_DISRUPTION, (disruption_id,)).fetchone()
         cases = conn.execute(READ_CASES, (disruption_id,)).fetchall()
-    row_id, type_, notice_at, flight_number, direction, airport_code, scheduled_time = disruption
-    return {
+    row_id, type_, notice_at, new_time, flight_number, direction, airport_code, scheduled_time = disruption
+    job = {
         "version": JOB_VERSION,
         "type": type_,  # the stored disruption type, not the webhook code "CNL"
         "disruption_id": row_id,
@@ -90,6 +90,9 @@ def build_job(conn: psycopg.Connection, disruption_id: int) -> dict[str, Any]:
             for case_id, status, booking_id, passenger_count, package_price, leg in cases
         ],
     }
+    if new_time is not None:  # only a delay: a cancellation job keeps its exact format
+        job["new_time"] = utc_text(new_time)
+    return job
 
 
 def send_disruption_job(

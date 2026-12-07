@@ -16,12 +16,24 @@ import psycopg
 from botocore.client import BaseClient
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.config import get_settings
 from app.db import connect
 from app.disruptions import FEED, record_disruption
-from app.feed import CONFLICT, NONE, normalize
+from app.feed import (
+    CANCELLED,
+    CONFLICT,
+    DELAY_2H,
+    DELAY_5H,
+    DELAY_5H_DEPARTED,
+    EARLY,
+    NONE,
+    FeedFlight,
+    classify,
+    departed_kind,
+    normalize,
+)
 from app.jobs import JobSendError, send_disruption_job
 from app.queue import get_sqs_client
 from app.suppliers import BlockCancelError, cancel_block, get_suppliers_client
@@ -30,7 +42,6 @@ router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 log = logging.getLogger(__name__)
 
 MAX_FEED_ROWS = 1000  # the watcher asks data.gov.il for at most this many
-DELAY_MINUTES = 120  # only counted for now; PR 9 acts on delays
 
 Direction = Literal["D", "A"]
 
@@ -50,17 +61,24 @@ class AirlineNotice(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal["CNL"]
+    type: Literal["CNL", "TIM"]  # cancelled, or a new departure time
     flight_number: str = Field(min_length=1)
     direction: Direction
     scheduled_time: AwareDatetime  # UTC only, see validate_utc
     notice_at: AwareDatetime  # UTC only, see validate_utc
+    new_time: AwareDatetime | None = None  # TIM only, UTC
 
-    @field_validator("scheduled_time", "notice_at")
+    @model_validator(mode="after")
+    def new_time_belongs_to_tim(self):
+        if (self.type == "TIM") != (self.new_time is not None):
+            raise ValueError("new_time is required for TIM and not allowed for CNL")
+        return self
+
+    @field_validator("scheduled_time", "notice_at", "new_time")
     @classmethod
     def validate_utc(cls, value):
         # One flight, one moment: a time with another offset is refused, not converted.
-        if value.utcoffset() != timedelta(0):
+        if value is not None and value.utcoffset() != timedelta(0):
             raise ValueError("must be in UTC (ends with Z)")
         return value
 
@@ -81,12 +99,33 @@ def get_sqs() -> BaseClient:
     return get_sqs_client(get_settings())
 
 
+def get_received_at() -> datetime:
+    # The moment we learned of a report: the notice time of the feed, and the clock of the "departed" rule.
+    return datetime.now(timezone.utc)
+
+
+def kind_of_time_change(notice: AirlineNotice, now: datetime) -> tuple[str | None, datetime | None]:
+    """(disruption type, new time to store) of a TIM: the thresholds of the feed, and the departed rule."""
+    minutes = int((notice.new_time - notice.scheduled_time).total_seconds() // 60)
+    kind = classify(FeedFlight(notice.flight_number, notice.direction, notice.scheduled_time, NONE, minutes))
+    if kind in (None, CANCELLED):  # 8h or more is a cancellation, which has no new time
+        return kind, None
+    return departed_kind(kind, notice.new_time, now), notice.new_time
+
+
 @router.post("/airline", dependencies=[Depends(verify_webhook_key)])
 def receive_airline_notice(
     notice: AirlineNotice,
     conn: psycopg.Connection = Depends(get_db),
     sqs: BaseClient = Depends(get_sqs),
+    suppliers: httpx2.Client = Depends(get_suppliers_client),
+    now: datetime = Depends(get_received_at),
 ) -> JSONResponse:
+    kind, new_time = CANCELLED, None
+    if notice.type == "TIM":
+        kind, new_time = kind_of_time_change(notice, now)
+        if kind is None:  # under 2h late, or 5h early or less: nothing to do
+            return JSONResponse(status_code=200, content={"status": "ignored"})
     # 1. Record. This commits the disruption and its cases before anything else happens.
     recording = record_disruption(
         conn,
@@ -94,8 +133,17 @@ def receive_airline_notice(
         direction=notice.direction,
         scheduled_time=notice.scheduled_time,
         notice_at=notice.notice_at,
+        disruption_type=kind,
+        new_time=new_time,
     )
-    # 2. Send the job, outside any transaction, only when it was never sent:
+    # 2. A TIM of 5h or more: block the flight's seats before any job. (For a CNL the airline did it already.)
+    if notice.type == "TIM" and kind in (CANCELLED, DELAY_5H, DELAY_5H_DEPARTED):
+        try:
+            cancel_block(suppliers, notice.flight_number, notice.direction, notice.scheduled_time)
+        except BlockCancelError as exc:
+            log.warning("airline TIM: seat block not marked: %s", exc)
+            raise HTTPException(status_code=502, detail="suppliers-sim did not block the seats") from None
+    # 3. Send the job, outside any transaction, only when it was never sent:
     #    a new disruption, or a duplicate whose earlier send failed. ignored has no disruption.
     if recording.answer != "ignored" and not recording.job_sent:
         try:
@@ -103,7 +151,7 @@ def receive_airline_notice(
         except JobSendError:
             # The disruption and its cases stay committed. A repeat webhook sends the job again.
             raise HTTPException(status_code=502, detail="The job queue did not accept the job") from None
-    # 3. Answer. accepted = new, 202. duplicate and ignored are both 200, with the word in the body.
+    # 4. Answer. accepted = new, 202. duplicate and ignored are both 200, with the word in the body.
     status = 202 if recording.answer == "accepted" else 200
     return JSONResponse(status_code=status, content={"status": recording.answer})
 
@@ -114,11 +162,6 @@ class FeedRows(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     rows: list[Any] = Field(max_length=MAX_FEED_ROWS)
-
-
-def get_received_at() -> datetime:
-    # The feed has no notice time, so the notice is the moment we learned of it.
-    return datetime.now(timezone.utc)
 
 
 @router.post("/flight-status", dependencies=[Depends(verify_webhook_key)])
@@ -145,20 +188,29 @@ def receive_flight_status(
 
     # 1. Record. Each flight is committed on its own.
     for flight in flights:
-        if flight.verdict == NONE:
-            # Nothing is stored: the first stored disruption is final, and delays belong to PR 9.
-            counts["delayed_2h"] += flight.delay_minutes >= DELAY_MINUTES
+        kind = classify(flight)
+        if kind is None:
             continue
-        disrupted.append(flight)
-        counts["conflicts"] += flight.verdict == CONFLICT
+        new_time = None
+        if kind in (DELAY_2H, DELAY_5H, EARLY):  # the new departure time: ticket time plus the delay
+            new_time = flight.scheduled_time + timedelta(minutes=flight.delay_minutes)
+        kind = departed_kind(kind, new_time, now)
+        if kind == DELAY_2H:
+            counts["delayed_2h"] += 1
+        if kind == CONFLICT:
+            counts["conflicts"] += 1
+        # Nobody is moved onto these. A delay of 2h and an early departure stay bookable.
+        if kind in (CANCELLED, CONFLICT, DELAY_5H, DELAY_5H_DEPARTED):
+            disrupted.append(flight)
         recording = record_disruption(
             conn,
             flight_number=flight.flight_number,
             direction=flight.direction,
             scheduled_time=flight.scheduled_time,
             notice_at=now,
-            disruption_type=flight.verdict,
+            disruption_type=kind,
             source=FEED,
+            new_time=new_time,
         )
         counts[recording.answer] += 1
         if recording.answer != "ignored" and not recording.job_sent:

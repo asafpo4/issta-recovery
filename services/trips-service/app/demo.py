@@ -11,8 +11,9 @@ the CNL webhook back to this service. Nothing is cancelled by writing to our own
 
 import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
+from urllib.parse import parse_qs
 
 import httpx2
 import psycopg
@@ -35,6 +36,8 @@ WRITE_TIMEOUT_S = 5
 # read timeout must be longer than that.
 READ_TIMEOUT_S = 20
 MAX_ROWS = 200
+# The delay buttons, in minutes (negative = earlier). No other number is accepted from the form.
+TIME_CHANGES = {180: "Delay 3h", 360: "Delay 6h", 540: "Delay 9h", -360: "Advance 6h"}
 TRIPS_ANSWERS = {"accepted", "duplicate", "ignored"}  # what suppliers-sim reports in "trips_answer"
 
 NOT_HERE = Page(404, "message.html", {"title": "Page not found", "text": "There is nothing here."})
@@ -42,7 +45,7 @@ FORBIDDEN = Page(403, "message.html", {"title": "Refused", "text": "This request
 FAILED = Page(
     502,
     "message.html",
-    {"title": "Cancellation failed", "text": "The cancellation was not sent. Check that the services are running.", "back": "/demo"},
+    {"title": "Request failed", "text": "The request was not sent. Check that the services are running.", "back": "/demo"},
 )
 
 # The flights the demo can cancel: future outbound legs that are still confirmed, on ACTIVE bookings.
@@ -154,7 +157,7 @@ def load_demo(conn: psycopg.Connection, now: datetime) -> dict:
         }
         for case_id, status, booking_id, token, flight_number in case_rows
     ]
-    return {"flights": flights, "cases": cases}
+    return {"flights": flights, "cases": cases, "time_changes": TIME_CHANGES}
 
 
 def _is_local() -> bool:
@@ -172,15 +175,24 @@ class CancelFailed(Exception):
     """suppliers-sim did not report a cancellation. The message never has a URL, a body or a key."""
 
 
-def send_cancellation(client: httpx2.Client, flight: dict, request_id: str) -> str:
-    """Ask suppliers-sim to cancel the flight, like the airline does. Returns what trips-service answered to it."""
+def _z(value: datetime) -> str:
+    return value.isoformat().replace("+00:00", "Z")
+
+
+def send_to_airline(client: httpx2.Client, flight: dict, request_id: str, minutes: int | None = None) -> str:
+    """Ask suppliers-sim, as the airline, to cancel the flight (minutes None) or to change its departure time.
+    Returns what trips-service answered to it."""
     body = {
         "flight_number": flight["flight_number"],
         "direction": flight["direction"],
-        "scheduled_time": flight["scheduled_time"].isoformat().replace("+00:00", "Z"),
+        "scheduled_time": _z(flight["scheduled_time"]),
     }
+    path = "/airline/cancellations"
+    if minutes is not None:
+        path = "/airline/delays"
+        body["new_time"] = _z(flight["scheduled_time"] + timedelta(minutes=minutes))
     try:
-        response = client.post("/airline/cancellations", json=body, headers={"X-Request-ID": request_id})
+        response = client.post(path, json=body, headers={"X-Request-ID": request_id})
     except httpx2.HTTPError as exc:
         # "from None": the chained error can carry the URL.
         raise CancelFailed(f"suppliers-sim did not answer ({type(exc).__name__})") from None
@@ -195,8 +207,10 @@ def send_cancellation(client: httpx2.Client, flight: dict, request_id: str) -> s
     return answer
 
 
-def cancel_flight(conn: psycopg.Connection, client: httpx2.Client, flight_id: int, now: datetime) -> Page | None:
-    """None = the cancellation went through (answer 303), a Page = refused or failed."""
+def change_flight(
+    conn: psycopg.Connection, client: httpx2.Client, flight_id: int, now: datetime, minutes: int | None = None
+) -> Page | None:
+    """None = the cancellation or time change went through (answer 303), a Page = refused or failed."""
     conn.read_only = True
     try:
         flights = list_flights(conn, now)
@@ -205,22 +219,24 @@ def cancel_flight(conn: psycopg.Connection, client: httpx2.Client, flight_id: in
     flight = next((f for f in flights if f["id"] == flight_id), None)
     if flight is None:
         return NOT_HERE
+    action = "cancel" if minutes is None else "delay"
     try:
-        result = send_cancellation(client, flight, str(uuid.uuid4()))
+        result = send_to_airline(client, flight, str(uuid.uuid4()), minutes)
     except CancelFailed as exc:
-        log.warning("demo cancel flight=%s result=failed: %s", flight_id, exc)
+        log.warning("demo %s flight=%s result=failed: %s", action, flight_id, exc)
         return FAILED
-    log.info("demo cancel flight=%s result=%s", flight_id, result)
+    log.info("demo %s flight=%s result=%s", action, flight_id, result)
     return None
 
 
-@router.post("/demo/cancel")
-async def demo_cancel(
-    request: Request,
-    conn: psycopg.Connection = Depends(get_db),
-    now: datetime = Depends(get_now),
-    client: httpx2.Client = Depends(get_demo_client),
-):
+def parse_minutes(body: bytes) -> int | None:
+    """One of the four allowed values, or None."""
+    values = parse_qs(body.decode("utf-8", errors="replace")).get("minutes", [])
+    return next((m for m in TIME_CHANGES if values == [str(m)]), None)
+
+
+async def _act(request: Request, conn, now: datetime, client: httpx2.Client, *, time_change: bool):
+    """The two buttons: the same checks, then the airline call."""
     if not _is_local():
         return render_page(NOT_HERE)  # nothing is read, nothing is sent
     # A page of another site could post a form to this address. Browsers say where the request came from.
@@ -230,11 +246,32 @@ async def demo_cancel(
         return render_page(FORBIDDEN)
     body = await read_form(request)
     flight_id = None if body is None else parse_id_field(body, "flight_id")
-    if flight_id is None:
+    minutes = parse_minutes(body) if time_change and body is not None else None
+    if flight_id is None or (time_change and minutes is None):
         return render_page(NOT_HERE)
     # The blocking calls run in the thread pool, not in the event loop: suppliers-sim calls our webhook
     # while this request waits, and that webhook must be served meanwhile.
-    refused = await run_in_threadpool(cancel_flight, conn, client, flight_id, now)
+    refused = await run_in_threadpool(change_flight, conn, client, flight_id, now, minutes)
     if refused is not None:
         return render_page(refused)
     return RedirectResponse("/demo", status_code=303, headers=PAGE_HEADERS)
+
+
+@router.post("/demo/cancel")
+async def demo_cancel(
+    request: Request,
+    conn: psycopg.Connection = Depends(get_db),
+    now: datetime = Depends(get_now),
+    client: httpx2.Client = Depends(get_demo_client),
+):
+    return await _act(request, conn, now, client, time_change=False)
+
+
+@router.post("/demo/delay")
+async def demo_delay(
+    request: Request,
+    conn: psycopg.Connection = Depends(get_db),
+    now: datetime = Depends(get_now),
+    client: httpx2.Client = Depends(get_demo_client),
+):
+    return await _act(request, conn, now, client, time_change=True)

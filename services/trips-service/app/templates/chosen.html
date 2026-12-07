@@ -19,7 +19,7 @@
   <p>Refund: {{ chosen.amount }}<br>
      Compensation with the refund: {{ chosen.compensation }}</p>
 </div>
-{% if done %}<p>Your booking is cancelled.</p>{% endif %}
+{% if done %}<p>{% if delayed %}Your refund is recorded.{% else %}Your booking is cancelled.{% endif %}</p>{% endif %}
 {% endif %}
 {% if not done and chosen %}
 <p class="muted">Press the button to try again. It is safe to press it more than once.</p>
