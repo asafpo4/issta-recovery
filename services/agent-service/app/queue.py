@@ -4,6 +4,7 @@ Its own copy of the pattern in trips-service/app/queue.py (no shared package).
 This file only talks to SQS. It never parses a message body.
 """
 
+import json
 from dataclasses import dataclass
 
 import boto3
@@ -22,6 +23,11 @@ CLIENT_CONFIG = Config(connect_timeout=2, read_timeout=15, retries={"max_attempt
 
 # The queue URL, looked up once per process. Key: (endpoint, queue name).
 _queue_urls: dict[tuple[str | None, str], str] = {}
+
+# A job that has been received this many times is moved to the dead-letter queue. SQS (and moto) move it when it
+# would be received once more: the handler ran this many times, and the next receive sends it to the DLQ.
+MAX_RECEIVES = 3
+DLQ_SUFFIX = "-dlq"
 
 
 @dataclass(frozen=True)
@@ -47,13 +53,28 @@ def get_sqs_client(settings: Settings) -> BaseClient:
     return boto3.client("sqs", region_name=settings.aws_region, config=CLIENT_CONFIG)
 
 
+def dead_letter_name(settings: Settings) -> str:
+    return settings.jobs_queue_name + DLQ_SUFFIX
+
+
+def _local_dead_letter_setup(client: BaseClient, settings: Settings, jobs_url: str) -> None:
+    # Local only: creates the dead-letter queue and sets the redrive policy on the jobs queue. Both calls are
+    # repeated safely (create_queue of an existing queue changes nothing; the policy is set again to the same value).
+    # On AWS the queues and the policy are made by hand (M3), and this code never changes them.
+    dlq_url = client.create_queue(QueueName=dead_letter_name(settings))["QueueUrl"]
+    dlq_arn = client.get_queue_attributes(QueueUrl=dlq_url, AttributeNames=["QueueArn"])["Attributes"]["QueueArn"]
+    policy = {"deadLetterTargetArn": dlq_arn, "maxReceiveCount": MAX_RECEIVES}
+    client.set_queue_attributes(QueueUrl=jobs_url, Attributes={"RedrivePolicy": json.dumps(policy)})
+
+
 def queue_url(client: BaseClient, settings: Settings) -> str:
-    # Returns the URL of the jobs queue. Local creates it if missing (create_queue is idempotent).
-    # AWS only looks it up and never creates a queue.
+    # Returns the URL of the jobs queue. Local creates it if missing (create_queue is idempotent) and sets up the
+    # dead-letter queue. AWS only looks it up and never creates a queue or changes one.
     key = (settings.sqs_endpoint_url, settings.jobs_queue_name)
     if key not in _queue_urls:
         if settings.app_env == "local":
             url = client.create_queue(QueueName=settings.jobs_queue_name)["QueueUrl"]
+            _local_dead_letter_setup(client, settings, url)
         else:
             url = client.get_queue_url(QueueName=settings.jobs_queue_name)["QueueUrl"]
         _queue_urls[key] = url
