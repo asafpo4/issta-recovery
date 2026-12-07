@@ -82,12 +82,17 @@ class FakeTrips:
     def __init__(self, status_by_case=None, error=None):
         self.status_by_case = status_by_case or {}
         self.error = error
-        self.requests = []  # (case_id, headers, body)
+        self.requests = []  # (case_id, headers, body) of the offer posts only
         self.stored = {}
+        self.plans = {}  # disruption id -> the saved plan
+        self.plan_calls = []  # "GET" or "PUT"
+        self.not_open = set()  # case ids that left OPEN without a post (10 minute rule, a choice)
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         if self.error:
             raise self.error(f"x {request.url} {request.headers['X-Internal-Key']}")
+        if request.url.path.startswith("/internal/disruptions/"):
+            return self.plan(request, int(request.url.path.split("/")[3]))
         case_id = int(request.url.path.split("/")[3])
         body = json.loads(request.content)
         self.requests.append((case_id, request.headers, body))
@@ -97,6 +102,14 @@ class FakeTrips:
             return httpx2.Response(200, json={"status": "duplicate"})
         self.stored[case_id] = body
         return httpx2.Response(201, json={"status": "stored", "case_status": "OFFERED"})
+
+    def plan(self, request, disruption_id):
+        self.plan_calls.append(request.method)
+        if request.method == "PUT":
+            self.plans.setdefault(disruption_id, json.loads(request.content)["plan"])  # the first write wins
+            return httpx2.Response(200, json={"plan": self.plans[disruption_id]})
+        open_ids = [i for i in range(1, 100) if i not in self.stored and i not in self.not_open]
+        return httpx2.Response(200, json={"plan": self.plans.get(disruption_id), "open_case_ids": open_ids})
 
     def ids(self):
         return [case_id for case_id, _, _ in self.requests]
@@ -333,7 +346,7 @@ def test_a_suppliers_failure_raises_supplier_error_and_posts_nothing(settings, s
     assert trips.requests == []
 
 
-def test_a_redelivery_posts_the_same_bodies_again(settings):
+def test_a_redelivery_posts_only_the_contact_case_again(settings):
     suppliers, trips = FakeSuppliers(real_blocks()), FakeTrips()
     handler = build(settings, suppliers, trips)
 
@@ -342,7 +355,7 @@ def test_a_redelivery_posts_the_same_bodies_again(settings):
     handler(real_job())  # the same job again: the queue delivered it twice
 
     second = trips.requests[len(first):]
-    assert [(c, b) for c, _, b in second] == [(c, b) for c, _, b in first]
+    assert [(c, b) for c, _, b in second] == [(3, {"offers": []})]  # cases 1 and 2 are no longer OPEN
     assert len(suppliers.holds) == 4  # the same case and flight gives the same hold: nothing is held twice
 
 

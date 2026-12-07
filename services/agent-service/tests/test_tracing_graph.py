@@ -83,7 +83,8 @@ def test_one_trace_with_a_root_a_span_per_node_and_the_generation_under_choose(s
     spans = traced.spans()
     assert names(spans) == sorted([
         "disruption-job", "split_cases", "post_contact", "compute_amounts", "search_blocks", "rank", "choose",
-        "allocation-model", "hold", "plan_explanations", "finalize_explanations", "post_offers",
+        "allocation-model", "hold", "plan_explanations", "finalize_explanations", "post_offers", "load_plan",
+        "save_plan",
     ])  # no post_no_offers: the amounts were known. No explain and no guardrail: there is no retriever (template only)
     assert len({s.context.trace_id for s in spans}) == 1
     root = traced.named("disruption-job")
@@ -179,7 +180,7 @@ def test_an_unknown_airport_takes_the_no_offers_branch(settings, traced):
     run_job(settings, traced.tracer, FakeLlm(GOOD_ANSWER), job([case(1, 2), case(2, 1)], airport="ZZZ"))
 
     assert names(traced.spans()) == sorted(
-        ["disruption-job", "split_cases", "post_contact", "compute_amounts", "post_no_offers"])
+        ["disruption-job", "split_cases", "post_contact", "load_plan", "compute_amounts", "post_no_offers"])
     assert output_of(traced.named("compute_amounts")) == {"amounts_known": False}
     assert output_of(traced.named("post_no_offers")) == {"posted": 2}
     assert attr(traced.named("disruption-job"), "langfuse.observation.metadata.allocation_source") == "none"

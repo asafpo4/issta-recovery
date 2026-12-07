@@ -179,7 +179,7 @@ def test_a_trips_failure_on_the_contact_post_raises_before_any_search(settings):
     assert suppliers.searches == 0
 
 
-def test_a_redelivery_posts_the_same_bodies_again_with_the_model(settings):
+def test_a_redelivery_posts_only_the_contact_case_again_with_the_model(settings):
     suppliers, trips = FakeSuppliers(real_blocks()), FakeTrips()
     handler = build(settings, suppliers, trips, FakeLlm(GOOD_ANSWER))
 
@@ -187,7 +187,7 @@ def test_a_redelivery_posts_the_same_bodies_again_with_the_model(settings):
     first = list(trips.requests)
     handler(real_job())
 
-    assert [(c, b) for c, _, b in trips.requests[len(first):]] == [(c, b) for c, _, b in first]
+    assert [(c, b) for c, _, b in trips.requests[len(first):]] == [(3, {"offers": []})]
     assert len(suppliers.holds) == 3
 
 
@@ -221,18 +221,22 @@ def test_the_graph_has_the_planned_nodes_and_edges():
     edges = {(e.source, e.target, e.conditional) for e in drawing.edges}
     assert nodes == {"split_cases", "post_contact", "compute_amounts", "post_no_offers", "search_blocks",
                      "rank", "choose", "hold", "plan_explanations", "explain", "guardrail",
-                     "finalize_explanations", "post_offers"}
+                     "finalize_explanations", "post_offers", "load_plan", "save_plan"}
     assert edges == {
         ("__start__", "split_cases", False),
         ("split_cases", "post_contact", False),
         ("post_contact", "__end__", True),  # no open cases
-        ("post_contact", "compute_amounts", True),
+        ("post_contact", "load_plan", True),
+        ("load_plan", "__end__", True),  # no case is still OPEN
+        ("load_plan", "compute_amounts", True),
+        ("compute_amounts", "hold", True),  # a saved plan
         ("compute_amounts", "search_blocks", True),  # amounts known
         ("compute_amounts", "post_no_offers", True),  # unknown airport or no amounts
         ("post_no_offers", "__end__", False),
         ("search_blocks", "rank", False),
         ("rank", "choose", False),
-        ("choose", "hold", False),
+        ("choose", "save_plan", False),
+        ("save_plan", "hold", False),
         ("hold", "plan_explanations", False),
         ("plan_explanations", "explain", True),  # there are passages for a situation
         ("plan_explanations", "finalize_explanations", True),  # no retriever, no passages: the template

@@ -113,7 +113,8 @@ class Hold(BaseModel):
 
 def hold_seats(client: httpx2.Client, case_id: str, block: SeatBlock, passengers: int, expires_at: datetime) -> Hold | None:
     """Hold seats for one case on one flight. Returns the Hold (201 new, 200 same case and flight again),
-    or None for 409 (not enough free seats, or the flight is cancelled). Anything else raises SupplierError.
+    or None for 409 (not enough free seats, or the flight is cancelled) and for a hold that was RELEASED.
+    Anything else raises SupplierError.
     """
     body = {
         "case_id": case_id,
@@ -135,9 +136,12 @@ def hold_seats(client: httpx2.Client, case_id: str, block: SeatBlock, passengers
         hold = Hold.model_validate_json(response.content)
     except ValidationError as exc:
         raise SupplierError("suppliers-sim answer is not valid: " + _paths(exc)) from None
-    # Why this check: if a hold was released and the same case and flight ask again, suppliers-sim returns
-    # the old RELEASED hold with 200 and does NOT hold the seats again. Using it would be an offer with no
-    # seats behind it. Only the word "HELD" is checked, the status text itself is not put in the error.
+    # If a hold was released (it expired) and the same case and flight ask again, suppliers-sim returns the old
+    # RELEASED hold with 200 and does NOT hold the seats again. Using it would be an offer with no seats behind
+    # it, so it is treated like a conflict: the caller takes the next flight.
+    if hold.status == "RELEASED":
+        return None
+    # Only the word "HELD" is checked, the status text itself is not put in the error.
     if hold.status != "HELD":
         raise SupplierError("suppliers-sim answered a hold that is not HELD")
     return hold

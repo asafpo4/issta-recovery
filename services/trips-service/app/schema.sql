@@ -50,6 +50,9 @@ CREATE TABLE IF NOT EXISTS disruption (
 -- Step 9.3a: a new disruption type stores its time (the new departure time of a delay or an early departure).
 ALTER TABLE disruption ADD COLUMN IF NOT EXISTS new_time timestamptz;
 
+-- Step 10.2: the allocation plan of the job, saved by agent-service before its first hold. The first write wins.
+ALTER TABLE disruption ADD COLUMN IF NOT EXISTS plan jsonb;
+
 -- One case per booking per disruption. token is the one-case link, with its expiry.
 CREATE TABLE IF NOT EXISTS case_ (
     id               bigserial PRIMARY KEY,

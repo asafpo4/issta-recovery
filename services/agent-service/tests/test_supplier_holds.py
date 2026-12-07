@@ -110,12 +110,10 @@ def test_a_bad_body_raises_without_the_body_in_the_message(content, status):
     assert SECRET_BODY not in str(exc.value)
 
 
-@pytest.mark.parametrize("status_text", ["RELEASED", "CONFIRMED", "weird"])
+@pytest.mark.parametrize("status_text", ["CONFIRMED", "weird"])
 @pytest.mark.parametrize("status", [201, 200])
 def test_a_hold_that_is_not_held_raises(status, status_text):
-    # If a hold was released and the same case and flight ask again, suppliers-sim returns the old
-    # RELEASED hold with 200 and does NOT hold the seats again. Using it would give a traveler an offer
-    # with no seats behind it.
+    # Using such a hold would give a traveler an offer with no seats behind it.
     with pytest.raises(SupplierError) as exc:
         hold(client_with(answer(status, json_body=hold_json(status=status_text))))
 
@@ -239,3 +237,9 @@ def test_finish_bad_body_and_connection_errors_raise_without_details(function):
         assert SECRET_BODY not in str(info.value)
         assert "127.0.0.1" not in str(info.value)
     assert "ConnectError" in str(down.value)
+
+
+@pytest.mark.parametrize("status", [201, 200])
+def test_a_released_hold_counts_as_a_conflict(status):
+    # The same case and flight again gets the old RELEASED hold, which holds no seats: take another flight.
+    assert hold(client_with(answer(status, json_body=hold_json(status="RELEASED")))) is None

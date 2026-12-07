@@ -238,10 +238,10 @@ def test_a_clock_that_never_moves_does_not_stop_the_model():
 
 
 def test_the_loop_ends_inside_the_recursion_bound():
-    # The longest path: 14 node visits (the explain loop twice). A bound of 16 is enough, and the graph ends.
+    # The longest path: 16 node visits (the explain loop twice). A bound of 18 is enough, and the graph ends.
     llm = FakeLlm(BAD)
 
-    trips, state = run_graph(llm, FakeRetriever(PASSAGES), config={"recursion_limit": 16})
+    trips, state = run_graph(llm, FakeRetriever(PASSAGES), config={"recursion_limit": 18})
 
     assert state["attempt"] == 2 and state["calls"] == 4
     assert trips.body(1)["explanation"] == template_text(OUTBOUND)

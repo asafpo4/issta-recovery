@@ -152,7 +152,8 @@ def expired_delay_text(
 def delay_no_answer_text(
     flight_number: str, direction: str, airport_code: str, new_time: datetime, departed: bool
 ) -> str:
-    """The email of a delayed flight whose offers did not arrive in 10 minutes. No contact, no action."""
+    """The email of a delayed flight whose offers did not arrive in 10 minutes. No action is needed to keep the
+    flight; for a refund the traveler contacts a representative (there is no link: no offers were stored)."""
     lines = [*delayed_header(flight_number, direction, airport_code, new_time), DELAY_5H_RIGHTS[0]]
     if not departed:
         lines.append("We could not prepare replacement flights for you.")
