@@ -27,6 +27,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.agent import get_agent_client
 from app.config import get_settings
+from app.hotel import LONG_PAST
 from app.internal import get_now
 from app.messages import format_money, format_nis, format_time, route_text
 from app.pages import PAGE_HEADERS, TOKEN_SHAPE, Page, parse_id_field, read_form, render_page
@@ -151,7 +152,10 @@ def _dates(check_in, check_out) -> str:
 
 
 def _stay_text(check_in, check_out, nightly, free_until, cancelled) -> str:
-    policy = "free cancellation" if free_until >= check_in else "non-refundable"
+    # The stored deadline is the original check-in (free) or about a year before it (non-refundable). A move
+    # changes check_in by days, so the gap to the CURRENT check-in tells the two apart: under half a year is free.
+    gap = check_in - free_until
+    policy = "free cancellation" if gap < LONG_PAST / 2 else "non-refundable"
     text = f"{_dates(check_in, check_out)}, {format_nis(nightly)} a night, {policy}"
     return f"{text} (cancelled)" if cancelled else text
 
