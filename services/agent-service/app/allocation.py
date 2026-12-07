@@ -110,6 +110,34 @@ def _first_that_fits(case: AllocationCase, remaining: dict, skip: FlightKey | No
     return None
 
 
+def _second_pass(ordered: list[AllocationCase], options: dict, remaining: dict) -> None:
+    """Every case with ONE option, in order, takes its best other candidate that still has enough seats.
+    Changes options and remaining."""
+    for case in ordered:
+        if len(options[case.case_id]) != 1:
+            continue  # no first option means no second option; two options are already enough
+        flight = _first_that_fits(case, remaining, skip=options[case.case_id][0])
+        if flight is not None:
+            remaining[flight] -= case.passenger_count
+            options[case.case_id].append(flight)
+
+
+def fill_second_choices(problem: AllocationProblem, allocation: Allocation) -> Allocation:
+    """A VALID allocation (one that passed check_allocation) with its missing second choices added.
+    What it already has is not changed, and its seats are taken before any is added."""
+    passengers = {c.case_id: c.passenger_count for c in problem.cases}
+    options = {e.case_id: list(e.options) for e in allocation.cases}
+    remaining = {f.flight: f.free for f in problem.flights}
+    for case_id, flights in options.items():
+        for flight in flights:
+            remaining[flight] -= passengers[case_id]
+    # The order of allocate(): by turn, or larger booking first when every turn is 0.
+    turns = {e.case_id: e.turn for e in allocation.cases}
+    ordered = sorted(order_cases(problem.cases), key=lambda c: turns[c.case_id])
+    _second_pass(ordered, options, remaining)
+    return Allocation(cases=[e.model_copy(update={"options": options[e.case_id]}) for e in allocation.cases])
+
+
 def _two_passes(problem: AllocationProblem, ordered: list[AllocationCase]) -> Allocation:
     """Pass 1: every case, in order, takes its best candidate that still has enough seats.
     Pass 2: the same, for a second option on a different flight. All of pass 1 comes before pass 2."""
@@ -122,13 +150,7 @@ def _two_passes(problem: AllocationProblem, ordered: list[AllocationCase]) -> Al
             remaining[flight] -= case.passenger_count
             options[case.case_id].append(flight)
 
-    for case in ordered:  # pass 2
-        if not options[case.case_id]:
-            continue  # no first option means no second option
-        flight = _first_that_fits(case, remaining, skip=options[case.case_id][0])
-        if flight is not None:
-            remaining[flight] -= case.passenger_count
-            options[case.case_id].append(flight)
+    _second_pass(ordered, options, remaining)
 
     by_size = order_cases(problem.cases)
     turns = {c.case_id: turn for turn, c in enumerate(ordered, start=1)} if ordered != by_size else {}

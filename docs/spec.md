@@ -61,7 +61,7 @@ flowchart LR
 |---|---|
 | Rights, compensation, exemptions (14/7 days, 2/5/8h, distance), hotel, holds | Code |
 | Candidates: same airport, within 48h, 4h+ from now, free seat. Sorted by hotel + compensation cost, then exempt, same day | Code |
-| One call per flight picks up to 2 flights per booking by hotel cost: most travelers, then cheapest. No split bookings; first options before seconds | **Agent** |
+| One call per flight picks up to 2 flights per booking by hotel cost: most travelers, then cheapest. No split bookings; first options before seconds (code adds missing seconds) | **Agent** |
 | Priority: *stake* (loss without its best flight), size, number; largest-first if it serves more | Code |
 | Message: code writes facts; the agent explains cancellation law | **Agent + RAG** |
 | Guardrail: allowed, no worse than code's plan; no amounts, dates or times in AI text | Code |

@@ -1,5 +1,6 @@
 """The guardrail (6.3): the model proposes an allocation, the code decides which one is used.
 
+An accepted answer also gets the second choices it left out, by the same rule as allocate().
 The model's allocation is used only when every step succeeds, check_allocation reports no violation, it covers
 at least as many passengers as allocate(), and with the same number of passengers it does not cost more (hotel
 cost plus compensation of the first choices). People come before money. In every other case the deterministic allocate() is used,
@@ -23,6 +24,7 @@ from app.allocation import (
     allocate,
     check_allocation,
     covered_passengers,
+    fill_second_choices,
 )
 from app.llm import LlmClient, LlmError
 from app.llm_allocation import (
@@ -124,6 +126,9 @@ def _judge(
     # The holds follow the same order as the fallback's plan.
     turns = {entry.case_id: entry.turn for entry in fallback.cases}
     proposed = Allocation(cases=[e.model_copy(update={"turn": turns[e.case_id]}) for e in proposed.cases])
+    # The model may give fewer flights than it could. The code adds the missing second choices (first choices,
+    # and so the costs above, are not touched).
+    proposed = fill_second_choices(problem, proposed)
     return AllocationChoice(allocation=proposed, source="model", reason=None, **costs), []
 
 

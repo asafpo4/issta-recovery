@@ -26,7 +26,7 @@ SECRET_MODEL_TEXT = "SECRET-MODEL-TEXT"
 
 # Labels follow time: F1 = 563 (12-03 08:10), F2 = 569 (12-03 15:45), F3 = 561 (12-04 07:00), F4 = 565 (12-04 13:25).
 # The fallback gives both cases [569, 563]. This answer is legal but different, and costs no more (both first
-# choices are the exempt 569): case 1 gets 569 then 561, case 2 gets 569 only. Each of the four flights has 14 free seats, so every choice fits.
+# choices are the exempt 569): case 1 gets 569 then 561, case 2 gets 569 (the code adds 563 as its second). Each of the four flights has 14 free seats, so every choice fits.
 GOOD_ANSWER = '{"cases":[{"case_id":1,"options":["F2","F3"]},{"case_id":2,"options":["F2"]}]}'
 
 
@@ -63,9 +63,10 @@ def test_a_good_model_answer_decides_the_holds_and_the_offers(settings, caplog):
     suppliers, trips = run(settings, llm)
 
     assert flights_of(trips, 1) == ["569", "561"]  # the fallback would give 569 and 563
-    assert flights_of(trips, 2) == ["569"]
-    # Holds: pass 1 = first choices (both on 569), pass 2 = second choices (case 1 on 561).
-    assert [(h["case_id"], h["flight_number"]) for h in suppliers.hold_calls] == [("1", "569"), ("2", "569"), ("1", "561")]
+    assert flights_of(trips, 2) == ["569", "563"]
+    # Holds: pass 1 = first choices (both on 569), pass 2 = second choices (case 1 on 561, case 2 on 563).
+    assert [(h["case_id"], h["flight_number"]) for h in suppliers.hold_calls] == [
+        ("1", "569"), ("2", "569"), ("1", "561"), ("2", "563")]
     assert len(llm.prompts) == 1  # one model call per job, not one per case
     assert allocation_log_lines(caplog) == ["allocation source=model reason=none"]
 
@@ -167,7 +168,7 @@ def test_a_trips_failure_raises_trips_error_and_the_holds_stay_held(settings):
         build(settings, suppliers, trips, FakeLlm(GOOD_ANSWER))(real_job())
 
     # The holds were made before the post. Nothing is released (FakeSuppliers accepts only POST /seat-holds).
-    assert len(suppliers.holds) == 3
+    assert len(suppliers.holds) == 4
 
 
 def test_a_trips_failure_on_the_contact_post_raises_before_any_search(settings):
@@ -188,7 +189,7 @@ def test_a_redelivery_posts_only_the_contact_case_again_with_the_model(settings)
     handler(real_job())
 
     assert [(c, b) for c, _, b in trips.requests[len(first):]] == [(3, {"offers": []})]
-    assert len(suppliers.holds) == 3
+    assert len(suppliers.holds) == 4
 
 
 # ------------------------------------------------------------------ logs

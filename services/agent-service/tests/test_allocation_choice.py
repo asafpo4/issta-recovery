@@ -95,11 +95,11 @@ def test_a_good_model_answer_is_used():
 
 
 def test_a_different_answer_with_the_same_coverage_is_used():
-    # Both cases take F1 (6 seats, 4 + 2), and case 12 has no second option. Legal, and it covers 6 passengers,
+    # Case 11 takes F1 and case 12 takes F2 (the code then adds F1 as its second). Legal, and it covers 6 passengers,
     # the same as allocate(), so it is used. Its text differs from allocate()'s answer, and that is the point.
     problem = example_problem()
 
-    choice, _ = choose(problem, '{"cases":[{"case_id":11,"options":["F1"]},{"case_id":12,"options":["F1"]}]}')
+    choice, _ = choose(problem, '{"cases":[{"case_id":11,"options":["F1"]},{"case_id":12,"options":["F2"]}]}')
 
     assert choice.source == "model"
     assert choice.allocation != allocate(problem)

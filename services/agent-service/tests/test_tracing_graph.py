@@ -109,7 +109,7 @@ def test_the_numbers_of_every_span_for_the_real_flight_565_job(settings, traced)
     # Both first choices are the exempt 569 and nobody has a hotel: all four totals are 0.
     totals = {"fallback_hotel_cost": 0.0, "model_hotel_cost": 0.0,
               "fallback_total_cost": 0.0, "model_total_cost": 0.0}
-    assert output_of(root) == {"allocation_source": "model", "allocation_reason": "none", "holds": 3, **totals}
+    assert output_of(root) == {"allocation_source": "model", "allocation_reason": "none", "holds": 4, **totals}
     assert attr(root, "langfuse.observation.metadata.allocation_source") == "model"
     assert output_of(traced.named("split_cases")) == {"open": 2, "contact": 1}
     assert output_of(traced.named("post_contact")) == {"posted": 1}
@@ -122,8 +122,8 @@ def test_the_numbers_of_every_span_for_the_real_flight_565_job(settings, traced)
         "source": "model", "reason": "none", "attempts": 1, "cases_with_option": 2, **totals,
     }
     assert input_of(traced.named("hold")) == {"cases_with_option": 2}
-    assert output_of(traced.named("hold")) == {"holds": 3, "cases_without_option": 0}
-    assert output_of(traced.named("post_offers")) == {"posted": 2, "offers_total": 5}
+    assert output_of(traced.named("hold")) == {"holds": 4, "cases_without_option": 0}
+    assert output_of(traced.named("post_offers")) == {"posted": 2, "offers_total": 6}
 
 
 def test_the_generation_has_the_prompt_and_the_answer(settings, traced):

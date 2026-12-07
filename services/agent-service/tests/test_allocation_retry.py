@@ -51,7 +51,7 @@ def test_bad_then_good_is_accepted_from_the_model():
     choice = choose(llm)
 
     assert (choice.source, choice.reason, choice.attempts) == ("model", None, 2)
-    assert [e.options for e in choice.allocation.cases] == [[F2], [F1]]
+    assert [e.options for e in choice.allocation.cases] == [[F2], [F1, F2]]  # the code added the second
     assert len(llm.prompts) == 2
 
 
