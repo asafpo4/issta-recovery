@@ -23,6 +23,9 @@
       <form method="post" action="/demo/cancel">
         <input type="hidden" name="flight_id" value="{{ f.id }}">
         <button type="submit">Cancel</button>
+        {% for minutes, label in time_changes.items() %}
+        <button type="submit" formaction="/demo/delay" name="minutes" value="{{ minutes }}">{{ label }}</button>
+        {% endfor %}
       </form>
     </td>
   </tr>

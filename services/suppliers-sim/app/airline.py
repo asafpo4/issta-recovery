@@ -1,5 +1,7 @@
 """The airline: cancels a flight and tells trips-service with the CNL webhook.
 
+It also reports a new departure time with TIM (the same webhook, plus new_time). TIM changes no seats here.
+
 Webhook contract (trips-service builds the receiving side in step 3.2 from this):
   POST {TRIPS_WEBHOOK_URL}   header X-Webhook-Key = the shared secret
   body {"type": "CNL", "flight_number", "direction", "scheduled_time", "notice_at"}
@@ -34,11 +36,16 @@ class CancellationIn(BaseModel):
 class AirlineNotice(BaseModel):
     """The JSON body of the webhook."""
 
-    type: Literal["CNL"]
+    type: Literal["CNL", "TIM"]
     flight_number: str
     direction: Direction
     scheduled_time: AwareDatetime
     notice_at: AwareDatetime
+    new_time: AwareDatetime | None = None  # TIM only; left out of a CNL body
+
+
+class DelayIn(CancellationIn):
+    new_time: AwareDatetime  # the new departure time, later or earlier
 
 
 class CancellationOut(BaseModel):
@@ -98,7 +105,7 @@ def send_webhook(client: httpx2.Client, notice: AirlineNotice, request_id: str) 
     settings = get_settings()
     headers = {"X-Webhook-Key": settings.webhook_key.get_secret_value(), "X-Request-ID": request_id}
     try:
-        response = client.post(settings.trips_webhook_url, json=notice.model_dump(mode="json"), headers=headers)
+        response = client.post(settings.trips_webhook_url, json=notice.model_dump(mode="json", exclude_none=True), headers=headers)
     except httpx2.HTTPError:
         raise HTTPException(status_code=502, detail="trips-service could not be reached")
     if response.status_code not in (200, 202):
@@ -130,3 +137,33 @@ def cancel_flight(
         notice_at=notice.notice_at,
         trips_answer=answer,
     )
+
+
+class DelayOut(BaseModel):
+    flight_number: str
+    direction: Direction
+    scheduled_time: AwareDatetime
+    new_time: AwareDatetime
+    notice_at: AwareDatetime
+    trips_answer: str
+
+
+@router.post("/delays")
+def delay_flight(
+    body: DelayIn,
+    request: Request,
+    client: httpx2.Client = Depends(get_http_client),
+    now: datetime = Depends(get_now),
+) -> DelayOut:
+    """The airline changes a departure time and tells trips-service. Nothing is stored here: trips-service
+    decides what the change means, and blocks the seats itself when it must."""
+    notice = AirlineNotice(
+        type="TIM",
+        flight_number=body.flight_number,
+        direction=body.direction,
+        scheduled_time=body.scheduled_time.astimezone(timezone.utc),
+        notice_at=now,
+        new_time=body.new_time.astimezone(timezone.utc),
+    )
+    answer = send_webhook(client, notice, get_request_id(request))
+    return DelayOut(**notice.model_dump(exclude={"type"}), trips_answer=answer)

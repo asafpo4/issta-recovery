@@ -52,6 +52,7 @@ from app.rag import MAX_PASSAGES, FileRetriever, LawRetriever, RagError
 from app.ranking import RankedCandidate, rank_candidates
 from app.rules.amounts import AmountsNotFound, AmountsTable
 from app.rules.cancellation import CancellationAmounts, cancellation_amounts
+from app.rules.delay import delay_amounts
 from app.rules.distances import DistanceTable, UnknownAirport
 from app.rules.tiers import distance_tier
 from app.suppliers import SeatBlock, hold_seats
@@ -219,11 +220,19 @@ def build_graph(deps: JobGraphDeps):
         # The refund and compensation amounts need the distance tier. If the airport or the year is unknown the
         # amounts are unknown, and the job must not guess: the next node posts empty lists instead.
         job = state["job"]
+        delayed = job.type == "DELAY_5H"
+        if delayed and job.new_time <= state["now"]:
+            # The delayed flight already left (a late delivery): nothing can be offered any more.
+            logger.info("delayed flight already left: disruption %s, %s open cases get no offers",
+                        job.disruption_id, len(state["open_cases"]))
+            return {"amounts_known": False}
         try:
             tier = distance_tier(deps.distances.km(job.flight.airport_code))
             amounts = {
-                c.case_id: cancellation_amounts(c.passenger_count, tier, job.notice_at, job.flight.scheduled_time,
-                                                deps.amounts_table)
+                c.case_id: delay_amounts(c.passenger_count, tier, job.flight.scheduled_time, deps.amounts_table)
+                if delayed else
+                cancellation_amounts(c.passenger_count, tier, job.notice_at, job.flight.scheduled_time,
+                                     deps.amounts_table)
                 for c in state["open_cases"]
             }
         except (UnknownAirport, AmountsNotFound) as exc:
@@ -276,7 +285,7 @@ def build_graph(deps: JobGraphDeps):
         # candidate (holding.py); a supplier error leaves here and nothing is released (PR 10).
         held = hold_allocation(
             state["choice"].allocation, state["open_cases"], state["ranked"],
-            partial(hold_seats, deps.suppliers_client), state["now"],
+            partial(hold_seats, deps.suppliers_client), state["now"], state["job"].new_time,
         )
         return {"held": held}
 
@@ -330,7 +339,9 @@ def build_graph(deps: JobGraphDeps):
     def plan_explanations(state: JobState) -> JobState:
         started = deps.monotonic()
         try:
-            case_situation = situations_by_case(state)
+            # A delay gets no explanation (trips-service writes its fixed rights text): with no situations the
+            # explanation nodes search nothing and call no model.
+            case_situation = {} if state["job"].type == "DELAY_5H" else situations_by_case(state)
         except Exception as exc:  # a bug here would stop post_offers too; here it only means: no explanation
             logger.warning("explanation planning failed: %s", type(exc).__name__)
             case_situation = {}

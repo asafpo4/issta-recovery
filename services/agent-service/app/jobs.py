@@ -7,7 +7,16 @@ unknown fields, an unknown version or type, a time that is not UTC, a price that
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 
 
 def _must_be_utc(value):
@@ -56,11 +65,18 @@ class CaseInfo(_Strict):
 
 class Job(_Strict):
     version: Literal[1]
-    type: Literal["CANCELLED"]  # delay and early departure types come in M2
+    type: Literal["CANCELLED", "DELAY_5H"]
+    new_time: UtcDateTime | None = None  # the new departure time of a delayed flight
     disruption_id: int
     flight: Flight
     notice_at: UtcDateTime
     cases: list[CaseInfo]
+
+    @model_validator(mode="after")
+    def new_time_belongs_to_a_delay(self):
+        if (self.type == "DELAY_5H") != (self.new_time is not None):
+            raise ValueError("new_time is required for DELAY_5H and not allowed otherwise")
+        return self
 
 
 class JobParseError(Exception):

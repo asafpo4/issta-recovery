@@ -30,18 +30,23 @@ from app.suppliers import Hold, SeatBlock
 
 HOLD_MAX_LIFETIME = timedelta(hours=24)  # spec line 33: "a hold ends after 24h"
 BEFORE_DEPARTURE_MARGIN = timedelta(hours=3)  # spec line 33: "3h before the alternative departs"
+BEFORE_DELAYED_FLIGHT_MARGIN = timedelta(hours=1)  # spec section 3: "1h before the delayed flight"
 
 # The call that holds seats: (case id as text, block, passengers, expires_at) -> Hold, or None for a 409.
 # In production it is app.suppliers.hold_seats with the client fixed (functools.partial).
 HoldFn = Callable[[str, SeatBlock, int, datetime], Hold | None]
 
 
-def hold_expiry(now: datetime, departure: datetime) -> datetime:
-    """The earlier of "now + 24h" and "departure - 3h". No clamping: a departure less than 3h away gives
+def hold_expiry(now: datetime, departure: datetime, new_time: datetime | None = None) -> datetime:
+    """The earliest of "now + 24h", "departure - 3h" and, for a delayed flight, "new_time - 1h". No clamping: a departure less than 3h away gives
     a time before now (the 4.4 filter keeps candidates 4h or more away). Both times must be UTC."""
     check_utc(now, "now")
     check_utc(departure, "departure")
-    return min(now + HOLD_MAX_LIFETIME, departure - BEFORE_DEPARTURE_MARGIN)
+    expiry = min(now + HOLD_MAX_LIFETIME, departure - BEFORE_DEPARTURE_MARGIN)
+    if new_time is None:
+        return expiry
+    check_utc(new_time, "new_time")
+    return min(expiry, new_time - BEFORE_DELAYED_FLIGHT_MARGIN)
 
 
 @dataclass(frozen=True)
@@ -85,7 +90,7 @@ def _check_input(allocation: Allocation, cases: list[CaseInfo], ranked: dict) ->
 
 def _hold_one_slot(
     case: CaseInfo, candidates: list[RankedCandidate], planned: FlightKey, other: FlightKey | None,
-    held: list[HeldOption], hold: HoldFn, now: datetime,
+    held: list[HeldOption], hold: HoldFn, now: datetime, new_time: datetime | None,
 ) -> HeldOption | None:
     """Try the planned flight, then each later candidate of the same case, until one is held."""
     already_held = {_key_of(option.candidate) for option in held}
@@ -94,7 +99,9 @@ def _hold_one_slot(
         key = _key_of(candidate)
         if key in already_held or key == other:
             continue
-        expires_at = hold_expiry(now, candidate.block.scheduled_time)
+        expires_at = hold_expiry(now, candidate.block.scheduled_time, new_time)
+        if new_time is not None and expires_at <= now:
+            continue  # the delayed flight leaves within the hour: no hold could still be valid
         answer = hold(str(case.case_id), candidate.block, case.passenger_count, expires_at)
         if answer is not None:  # None is a 409: try the next candidate
             return HeldOption(candidate=candidate, hold_id=answer.id, expires_at=answer.expires_at)
@@ -103,7 +110,7 @@ def _hold_one_slot(
 
 def hold_allocation(
     allocation: Allocation, cases: list[CaseInfo], ranked: dict[int, list[RankedCandidate]],
-    hold: HoldFn, now: datetime,
+    hold: HoldFn, now: datetime, new_time: datetime | None = None,
 ) -> HoldResult:
     """Make the holds of the plan: pass 1 (first options of all cases), then pass 2 (second options).
     cases are the OPEN cases of the job; ranked is the output of rank_candidates per case id."""
@@ -118,7 +125,7 @@ def hold_allocation(
             if slot >= len(options):
                 continue  # the plan has no option for this slot: the fallback only repairs a failed hold
             other = options[1 - slot] if len(options) > 1 else None
-            option = _hold_one_slot(case, ranked[case.case_id], options[slot], other, held[case.case_id], hold, now)
+            option = _hold_one_slot(case, ranked[case.case_id], options[slot], other, held[case.case_id], hold, now, new_time)
             if option is not None:
                 held[case.case_id].append(option)
 

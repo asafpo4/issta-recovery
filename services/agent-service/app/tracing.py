@@ -37,7 +37,8 @@ logger = logging.getLogger(__name__)
 
 ROOT_NAME = "disruption-job"
 GENERATION_NAME = "allocation-model"
-TRACE_TAGS = ["cancellation"]  # the only job type so far (the job type "CANCELLED")
+TRACE_TAGS = ["cancellation"]  # a CANCELLED job
+DELAY_TRACE_TAGS = ["delay"]  # a DELAY_5H job
 ANSWER_LIMIT = 4000  # characters of the model's answer kept in the generation
 BEDROCK_AFTER_CALL = "after-call.bedrock-runtime.Converse"
 
@@ -302,7 +303,7 @@ class LangfuseTracer:
             attributes = propagate_attributes(
                 session_id=f"disruption-{job.disruption_id}",
                 trace_name=ROOT_NAME,
-                tags=TRACE_TAGS,
+                tags=DELAY_TRACE_TAGS if job.type == "DELAY_5H" else TRACE_TAGS,
                 metadata={"disruption_id": str(job.disruption_id), "job_version": str(job.version)},
             )
             attributes.__enter__()
