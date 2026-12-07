@@ -119,7 +119,8 @@ def open_informed_cases(conn: psycopg.Connection, disruption_id: int, flight_id:
 def open_early_cases(conn: psycopg.Connection, disruption_id: int, flight_id: int) -> int:
     """An early departure of more than 5h: CONTACT cases with the rights text. Does not commit."""
     new_time = conn.execute("SELECT new_time FROM disruption WHERE id = %s", (disruption_id,)).fetchone()[0]
-    body = early_text(*_flight_row(conn, flight_id)[:3], new_time)
+    flight_number, direction, airport_code, scheduled_time = _flight_row(conn, flight_id)
+    body = early_text(flight_number, direction, airport_code, new_time, scheduled_time)
     return _open_notice(conn, disruption_id, flight_id, "CONTACT", body)
 
 

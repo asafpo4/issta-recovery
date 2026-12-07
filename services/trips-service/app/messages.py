@@ -5,7 +5,7 @@ The text has no traveler name or email. Times are shown in Israel time (spec ass
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
@@ -165,23 +165,27 @@ def delay_2h_text(flight_number: str, direction: str, airport_code: str, new_tim
             f"Your flight {flight_number}, {route_text(direction, airport_code)}, is delayed.",
             f"New time: {format_time(new_time)} (Israel time).",
             "Under section 7(a) of the Aviation Services Law (2012), a delay of 2 hours or more entitles you to food, drinks and communication.",
-            "Under section 7(b), a delay of 5 hours or more also gives a refund or a replacement flight, your choice.",
         ]
     )
 
 
-def early_text(flight_number: str, direction: str, airport_code: str, new_time: datetime) -> str:
-    """The rights text of a departure more than 5h early. The condition and the 8h band are stated; no amounts."""
-    return "\n".join(
-        [
-            f"Your flight {flight_number}, {route_text(direction, airport_code)}, now departs earlier than planned.",
-            f"New time: {format_time(new_time)} (Israel time).",
-            "Under section 8(a) of the Aviation Services Law (2012): if it is brought forward by more than 5 hours "
-            "and you were told less than 14 days before the original time, you may be entitled to a refund or a replacement flight.",
-            "Under section 8(b), if it is brought forward by more than 8 hours, compensation may also be owed.",
-            "Please contact an Issta representative for a refund, a replacement flight or compensation.",
-        ]
-    )
+def early_text(
+    flight_number: str, direction: str, airport_code: str, new_time: datetime, scheduled_time: datetime
+) -> str:
+    """The rights text of a departure more than 5h early. Section 8(b) and the compensation in the contact
+    line only when it is brought forward by MORE than 8 hours (exactly 8 hours is not more). No amounts."""
+    lines = [
+        f"Your flight {flight_number}, {route_text(direction, airport_code)}, now departs earlier than planned.",
+        f"New time: {format_time(new_time)} (Israel time).",
+        "Under section 8(a) of the Aviation Services Law (2012): if it is brought forward by more than 5 hours "
+        "and you were told less than 14 days before the original time, you may be entitled to a refund or a replacement flight.",
+    ]
+    if scheduled_time - new_time > timedelta(hours=8):
+        lines.append("Under section 8(b), if it is brought forward by more than 8 hours, compensation may also be owed.")
+        lines.append("Please contact an Issta representative for a refund, a replacement flight or compensation.")
+    else:
+        lines.append("Please contact an Issta representative for a refund or a replacement flight.")
+    return "\n".join(lines)
 
 
 def cancel_notice_text(flight_number: str, direction: str, airport_code: str) -> str:

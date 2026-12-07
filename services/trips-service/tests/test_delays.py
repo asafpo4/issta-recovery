@@ -30,7 +30,6 @@ EXPECTED_DELAY_2H = "\n".join(
         "Your flight 123, Ben Gurion to TLV, is delayed.",
         "New time: 2026-12-08 18:00 (Israel time).",
         "Under section 7(a) of the Aviation Services Law (2012), a delay of 2 hours or more entitles you to food, drinks and communication.",
-        "Under section 7(b), a delay of 5 hours or more also gives a refund or a replacement flight, your choice.",
     ]
 )
 EXPECTED_EARLY = "\n".join(
@@ -38,8 +37,7 @@ EXPECTED_EARLY = "\n".join(
         "Your flight 123, Ben Gurion to TLV, now departs earlier than planned.",
         "New time: 2026-12-08 10:29 (Israel time).",
         "Under section 8(a) of the Aviation Services Law (2012): if it is brought forward by more than 5 hours and you were told less than 14 days before the original time, you may be entitled to a refund or a replacement flight.",
-        "Under section 8(b), if it is brought forward by more than 8 hours, compensation may also be owed.",
-        "Please contact an Issta representative for a refund, a replacement flight or compensation.",
+        "Please contact an Issta representative for a refund or a replacement flight.",  # 5h1m early: no 8(b)
     ]
 )
 EXPECTED_CANCEL_AFTER_EARLY = "\n".join(
