@@ -58,12 +58,21 @@ from app.rules.amounts import AmountsNotFound, AmountsTable
 from app.rules.cancellation import CancellationAmounts, cancellation_amounts
 from app.rules.delay import delay_amounts
 from app.rules.distances import DistanceTable, UnknownAirport
-from app.rules.hotel import outcome_for_flight, within_cap
+from app.rules.hotel import HotelOutcome, outcome_for_flight, outcome_for_refund, within_cap
 from app.rules.tiers import distance_tier
 from app.saved_plan import SavedPlan
 from app.suppliers import SeatBlock, hold_seats
 from app.tracing import NULL_TRACER, Tracer
-from app.trips import AlternativePayload, Offer, RefundPayload, TripsError, get_plan, post_offers, save_plan
+from app.trips import (
+    AlternativePayload,
+    HotelPayload,
+    Offer,
+    RefundPayload,
+    TripsError,
+    get_plan,
+    post_offers,
+    save_plan,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +147,33 @@ def alternative_offers(held: CaseHolds) -> list[Offer]:
             expires_at=option.expires_at,
         )
         for option in held.options
+    ]
+
+
+def hotel_payload(case: CaseInfo, outcome: HotelOutcome) -> HotelPayload:
+    return HotelPayload(
+        check_in=outcome.check_in,
+        check_out=outcome.check_out,
+        late_arrival=outcome.late_arrival,
+        cancelled=outcome.cancelled,
+        nights_lost=outcome.nights_lost,
+        extra_nights=outcome.extra_nights,
+        # The traveler gets back what they paid for a night they do not use, also when Issta pays no penalty.
+        returned=case.hotel.nightly_price * outcome.nights_lost,
+        cost=outcome.cost,
+    )
+
+
+def with_hotel(job: Job, case: CaseInfo, offers: list[Offer], held: CaseHolds) -> list[Offer]:
+    """The same offers, each with what it does to the hotel. offers is case_offers(): the held options in
+    their order, then the refund. A flight-only booking is left as it is."""
+    if case.hotel is None:
+        return offers
+    outcomes = [hotel_outcome(job, case, option.candidate) for option in held.options]
+    outcomes.append(outcome_for_refund(case.hotel, case.leg, job.notice_at))
+    return [
+        offer.model_copy(update={"hotel": hotel_payload(case, outcome)})
+        for offer, outcome in zip(offers, outcomes, strict=True)
     ]
 
 
@@ -368,7 +404,8 @@ def build_graph(deps: JobGraphDeps):
         explanations = state.get("explanations", {})
         for held in state["held"].cases:  # sorted by case id
             case = by_id[held.case_id]
-            post(state["job"], case, case_offers(case, state["amounts"][case.case_id], held),
+            offers = case_offers(case, state["amounts"][case.case_id], held)
+            post(state["job"], case, with_hotel(state["job"], case, offers, held),
                  explanations.get(case.case_id))
         logger.info("job done: disruption %s, %s holds", state["job"].disruption_id,
                     sum(len(h.options) for h in state["held"].cases))

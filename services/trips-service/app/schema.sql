@@ -136,3 +136,6 @@ CREATE TABLE IF NOT EXISTS hotel_stay (
     free_cancel_until date          NOT NULL,
     CHECK (check_out > check_in)
 );
+
+-- Step 17.4: what this offer does to the hotel (written by agent-service). NULL: flight only, or an older offer.
+ALTER TABLE offer ADD COLUMN IF NOT EXISTS hotel jsonb;

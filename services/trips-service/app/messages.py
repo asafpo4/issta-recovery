@@ -45,6 +45,35 @@ def route_text(direction: str, airport_code: str) -> str:
     return f"{airport_code} to Ben Gurion"
 
 
+def _nights(count: int) -> str:
+    return "1 night" if count == 1 else f"{count} nights"
+
+
+def hotel_line(hotel: dict | None) -> str:
+    """One sentence about the hotel for one offer, or "" (flight only, or an offer made before hotels).
+    hotel is the stored JSON. Its "cost" is Issta's and is never used here."""
+    if hotel is None:
+        return ""
+    returned = format_nis(Decimal(hotel["returned"]))
+    if hotel["cancelled"]:
+        return f"Hotel: cancelled. You get back {returned}."
+    lost, extra = hotel["nights_lost"], hotel["extra_nights"]
+    if hotel["late_arrival"]:
+        late = "Hotel: we will tell the hotel that you arrive late."
+        return f"{late} You get back {returned} for {_nights(lost)} you will not use." if lost else late
+    if extra:
+        verb = "night is" if extra == 1 else "nights are"
+        return f"Hotel: {extra} extra {verb} added, at no cost to you."
+    if lost:
+        return f"Hotel: your stay ends {_nights(lost)} earlier. You get back {returned}."
+    return "Hotel: no change."
+
+
+def _with_hotel(line: str, offer: AlternativeOffer | RefundOffer) -> str:
+    sentence = hotel_line(None if offer.hotel is None else offer.hotel.model_dump(mode="json"))
+    return f"{line} {sentence}" if sentence else line
+
+
 def _alternative_line(offer: AlternativeOffer) -> str:
     return (
         f"- Flight {offer.flight_number}, {route_text(offer.direction, offer.airport_code)}, "
@@ -105,13 +134,13 @@ def notification_text(
         explanation = "\n".join([*DELAY_5H_RIGHTS, *choice])
     if alternatives:
         lines.append("We are holding these alternatives for you:")
-        lines.extend(_alternative_line(offer) for offer in alternatives)
+        lines.extend(_with_hotel(_alternative_line(offer), offer) for offer in alternatives)
         if refund:
-            lines.append(_refund_line(refund))
+            lines.append(_with_hotel(_refund_line(refund), refund))
         link_line = f"Choose here: {link}"
     elif refund:
         lines.append(f"We could not find an alternative flight for you. {CONTACT}")
-        lines.append(_refund_line(refund))
+        lines.append(_with_hotel(_refund_line(refund), refund))
         link_line = f"You can choose the refund here: {link}"
     else:
         lines.append(f"We could not prepare an offer for you. {CONTACT}")

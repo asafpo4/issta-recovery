@@ -23,7 +23,16 @@ from app.choice import finish_choice
 from app.config import get_settings
 from app.feed import DELAY_5H
 from app.internal import get_now
-from app.messages import DELAY_5H_RIGHTS, KEEP_FLIGHT, compensation_text, format_money, format_nis, format_time, route_text
+from app.messages import (
+    DELAY_5H_RIGHTS,
+    KEEP_FLIGHT,
+    compensation_text,
+    format_money,
+    format_nis,
+    format_time,
+    hotel_line,
+    route_text,
+)
 from app.webhooks import get_db
 
 router = APIRouter(tags=["pages"])
@@ -50,7 +59,7 @@ PAGE_QUERY = """
     SELECT c.status, c.token_expires_at, c.chosen_offer_id, b.status,
            o.id, o.kind, f.flight_number, f.direction, f.airport_code, f.scheduled_time,
            o.refund_amount, o.compensation_amount, o.expires_at, c.explanation, d.type, d.new_time,
-           o.half_compensation
+           o.half_compensation, o.hotel
     FROM case_ c
     JOIN booking b ON b.id = c.booking_id
     JOIN disruption d ON d.id = c.disruption_id
@@ -91,6 +100,7 @@ def _offer_view(row, now: datetime) -> dict:
             "amount": format_nis(refund),
             "compensation": format_money(compensation),
             "valid_until": format_time(expires),
+            "hotel": hotel_line(row[17]),
         }
     return {
         "id": offer_id,
@@ -101,6 +111,7 @@ def _offer_view(row, now: datetime) -> dict:
         "compensation": compensation_text(compensation, row[16]),
         "held_until": format_time(expires),
         "held": expires > now,  # a hold can end before the token does
+        "hotel": hotel_line(row[17]),
     }
 
 

@@ -15,6 +15,7 @@ the CNL webhook back to this service. Nothing is cancelled by writing to our own
 import logging
 import uuid
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from functools import lru_cache
 from urllib.parse import parse_qs
 
@@ -78,7 +79,7 @@ CASES_QUERY = """
     LIMIT %s
 """
 OFFERS_QUERY = """
-    SELECT o.case_id, o.kind, f.flight_number, o.hold_id, o.refund_amount, o.compensation_amount
+    SELECT o.case_id, o.kind, f.flight_number, o.hold_id, o.refund_amount, o.compensation_amount, o.hotel
     FROM offer o
     LEFT JOIN flight f ON f.id = o.flight_id
     WHERE o.case_id = ANY(%s)
@@ -110,10 +111,14 @@ def _days_text(scheduled: datetime, now: datetime) -> str:
     return f"{tenths // 10}.{tenths % 10}"
 
 
-def _offer_text(kind, flight_number, hold_id, refund, compensation) -> str:
+def _offer_text(kind, flight_number, hold_id, refund, compensation, hotel) -> str:
     if kind == "REFUND":
-        return f"REFUND {format_nis(refund)}, compensation {format_money(compensation)}"
-    return f"ALTERNATIVE {flight_number}, hold {hold_id}, compensation {format_money(compensation)}"
+        text = f"REFUND {format_nis(refund)}, compensation {format_money(compensation)}"
+    else:
+        text = f"ALTERNATIVE {flight_number}, hold {hold_id}, compensation {format_money(compensation)}"
+    if hotel is not None:  # the demo page is the only place that shows what the hotel costs Issta
+        text += f", hotel cost to Issta {format_nis(Decimal(hotel['cost']))}"
+    return text
 
 
 def _link(token: str | None, base_url: str) -> str | None:
