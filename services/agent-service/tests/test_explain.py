@@ -5,8 +5,9 @@ import re
 
 import pytest
 
-from app.explain import EXAMPLE_ANSWER, Draft, build_explain_prompt, explain_once
-from app.explain_guardrail import check_explanation
+from app.explain import (EXAMPLE_ANSWER, GENERIC_HINT, PROMPT_AFTER_DATA, PROMPT_BEFORE_DATA, RETRY_HINTS, Draft,
+                         build_explain_prompt, explain_once)
+from app.explain_guardrail import RULES, check_explanation
 from app.law import Passage, Situation
 from app.llm import FakeLlm, LlmError
 
@@ -147,3 +148,43 @@ def test_the_guardrail_is_not_called_here():
 def test_a_draft_is_frozen():
     with pytest.raises(Exception):
         Draft("x").text = "y"
+
+
+# ---------------------------------------------------------------- the retry hint (7.8b)
+def test_every_guardrail_code_has_a_hint():
+    assert set(RETRY_HINTS) == {code for code, _ in RULES}  # a new rule without a hint fails here
+    assert all(hint.strip() for hint in RETRY_HINTS.values())
+
+
+def test_the_prompt_without_a_code_is_unchanged():
+    data = "\n".join([
+        "situation:", "leg: outbound", "replacement_flights_offered: yes", "compensation_owed: yes", "passages:",
+        f"[P1] {PASSAGES[0].text}", f"[P2] {PASSAGES[1].text}",
+    ])
+    expected = PROMPT_BEFORE_DATA + data + PROMPT_AFTER_DATA.format(example=EXAMPLE_ANSWER)
+    assert prompt() == build_explain_prompt(SITUATION, PASSAGES, None) == expected
+    assert "previous answer" not in expected
+
+
+def retry_section(code: str) -> str:
+    return (f"Your previous answer was rejected by an automatic check because {RETRY_HINTS.get(code, GENERIC_HINT)}. "
+            "Write a new answer that follows all the rules.")
+
+
+def test_the_prompt_with_a_code_has_the_hint_in_the_instructions_not_in_the_data():
+    text = build_explain_prompt(SITUATION, PASSAGES, "number_word")
+    assert retry_section("number_word") in text.split(START)[0]
+    assert data_block(text) == data_block(prompt())
+    assert text.replace(f"RETRY\n{retry_section('number_word')}\n\n", "") == prompt()  # nothing else changed
+
+
+def test_an_unknown_code_uses_the_generic_hint():
+    text = build_explain_prompt(SITUATION, PASSAGES, "no_such_rule")
+    assert retry_section("no_such_rule") in text and GENERIC_HINT in text
+    assert "no_such_rule" not in text
+
+
+def test_explain_once_passes_the_code_to_the_prompt():
+    llm = FakeLlm("text")
+    explain_once(llm, SITUATION, PASSAGES, "digit")
+    assert llm.prompts == [build_explain_prompt(SITUATION, PASSAGES, "digit")]

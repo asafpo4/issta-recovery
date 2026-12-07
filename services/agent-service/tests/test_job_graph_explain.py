@@ -12,6 +12,7 @@ import pytest
 
 from app import handler as handler_module
 from app import job_graph
+from app.explain import RETRY_HINTS
 from app.handler import RECURSION_LIMIT, make_handler
 from app.job_graph import JobGraphDeps, build_graph, search_query
 from app.law import Passage, Situation, template_text
@@ -340,3 +341,29 @@ def test_every_posted_explanation_passes_the_trips_service_limits(settings):
         text = trips.body(case_id)["explanation"]
         assert 0 < len(text) <= 1500 and text.startswith("About your rights\n")
         assert all(" " <= c <= "~" or c == "\n" for c in text) and "<" not in text and ">" not in text
+
+
+# ------------------------------------------------------------------ the retry says why (7.8b)
+HINT_START = "Your previous answer was rejected"
+
+
+def test_the_retry_prompt_has_the_hint_of_the_real_code_and_the_first_one_has_none(settings):
+    llm = FakeLlm([ALLOCATION, BAD, GOOD])  # BAD has a digit
+
+    run(settings, llm, FakeRetriever(PASSAGES), two_outbound_cases())
+
+    first, second = llm.prompts[1], llm.prompts[2]
+    assert HINT_START not in first
+    assert f"because {RETRY_HINTS['digit']}." in second
+    assert BAD not in second  # the previous answer is not put back
+
+
+def test_only_the_rejected_situation_gets_a_hint(settings):
+    llm = FakeLlm([ALLOCATION, GOOD, BAD, GOOD])  # outbound is accepted, return is rejected once
+
+    run(settings, llm, FakeRetriever(PASSAGES))
+
+    assert len(llm.prompts) == 4
+    outbound, first_return, second_return = llm.prompts[1:]
+    assert HINT_START not in outbound and HINT_START not in first_return
+    assert "leg: return" in second_return and RETRY_HINTS["digit"] in second_return

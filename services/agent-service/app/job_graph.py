@@ -135,9 +135,10 @@ class JobState(TypedDict, total=False):
     hold:                         held
     plan_explanations:            case_situation, situations, passages, rag_source, texts, pending, drafts,
                                   attempt, calls, model_stopped, started_at, llm_errors, accepted, rejected,
-                                  reasons, reason_totals
+                                  reasons, reason_totals, last_reason
     explain:                      attempt, calls, model_stopped, drafts, pending, llm_errors
-    guardrail:                    texts, pending, drafts, accepted, rejected, reasons, reason_totals
+    guardrail:                    texts, pending, drafts, accepted, rejected, reasons, reason_totals,
+                                  last_reason
     finalize_explanations:        explanations
     """
 
@@ -168,6 +169,7 @@ class JobState(TypedDict, total=False):
     rejected: int  # this round
     reasons: dict[str, int]  # this round: guardrail code -> count
     reason_totals: dict[str, int]  # the whole job
+    last_reason: dict[Situation, str]  # guardrail code of the last rejected answer: the retry prompt says why
     explanations: dict[int, str]  # case id -> the final text posted with its offers
 
 
@@ -339,6 +341,7 @@ def build_graph(deps: JobGraphDeps):
             "texts": {}, "pending": [s for s in situations if s in passages], "drafts": {},
             "attempt": 0, "calls": 0, "model_stopped": False, "started_at": started,
             "llm_errors": 0, "accepted": 0, "rejected": 0, "reasons": {}, "reason_totals": {},
+            "last_reason": {},
         }
 
     def explain(state: JobState) -> JobState:
@@ -350,7 +353,8 @@ def build_graph(deps: JobGraphDeps):
                 pending.append(situation)
                 continue
             calls += 1
-            answer = explain_once(deps.llm, situation, state["passages"][situation])
+            answer = explain_once(deps.llm, situation, state["passages"][situation],
+                                  state["last_reason"].get(situation))
             if isinstance(answer, LlmError):
                 llm_errors += 1
                 stopped = True
@@ -364,7 +368,7 @@ def build_graph(deps: JobGraphDeps):
     def guardrail(state: JobState) -> JobState:
         # The code decides: a draft is used only if check_explanation accepts it (its final text has the sections).
         texts, pending, reasons = dict(state["texts"]), [], Counter()
-        accepted = 0
+        accepted, last_reason = 0, dict(state["last_reason"])
         for situation in state["pending"]:
             draft = state["drafts"].get(situation)
             if draft is None:
@@ -377,9 +381,11 @@ def build_graph(deps: JobGraphDeps):
             else:
                 pending.append(situation)
                 reasons[result.code] += 1
+                last_reason[situation] = result.code
         totals = Counter(state["reason_totals"]) + reasons
         return {"texts": texts, "pending": pending, "drafts": {}, "accepted": accepted,
-                "rejected": sum(reasons.values()), "reasons": dict(reasons), "reason_totals": dict(totals)}
+                "rejected": sum(reasons.values()), "reasons": dict(reasons), "reason_totals": dict(totals),
+                "last_reason": last_reason}
 
     def finalize_explanations(state: JobState) -> JobState:
         # Every situation without an accepted model text gets the fixed template. A case whose situation is
