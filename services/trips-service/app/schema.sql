@@ -64,6 +64,10 @@ CREATE TABLE IF NOT EXISTS case_ (
     UNIQUE (booking_id, disruption_id)
 );
 
+-- Step 10.1: when the case became OPEN, for the 10 minute rule. Cases made before this step get the time
+-- of the migration, so they also get 10 minutes.
+ALTER TABLE case_ ADD COLUMN IF NOT EXISTS opened_at timestamptz NOT NULL DEFAULT now();
+
 -- Step 7.6: the rights text of the case (written by agent-service). IF NOT EXISTS: safe on a database that
 -- already has the table, and when this file runs again.
 ALTER TABLE case_ ADD COLUMN IF NOT EXISTS explanation text;

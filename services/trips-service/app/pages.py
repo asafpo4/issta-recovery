@@ -77,7 +77,7 @@ ALREADY_CHOSE_OTHER = Page(
     409, "message.html", {"title": "Choice already made", "text": "You already chose another option."}
 )
 HOLD_ENDED = Page(
-    410, "message.html", {"title": "Hold ended", "text": "This hold ended. Please choose another option."}
+    409, "message.html", {"title": "Hold ended", "text": "This hold ended. Please choose another option."}
 )
 
 
@@ -119,6 +119,10 @@ def build_page(conn: psycopg.Connection, token: str, now: datetime) -> Page:
         return NOT_FOUND
     case_status, token_expires_at, chosen_offer_id, booking_status = rows[0][:4]
     offers = [_offer_view(row, now) for row in rows if row[4] is not None]
+    if case_status == "CONTACT":
+        # The case gave up on its alternatives, whatever their hold time says. Only the refund is left.
+        for offer in offers:
+            offer["held"] = False
     delayed = rows[0][14] == DELAY_5H
 
     # 2. A finished choice is always shown, even after the token expired or the booking changed.
@@ -216,7 +220,7 @@ def _choose(conn: psycopg.Connection, token: str, offer_id: int, now: datetime) 
     if offer is None:
         return NOT_FOUND
     kind, offer_expires_at = offer
-    if kind == "ALTERNATIVE" and offer_expires_at <= now:
+    if kind == "ALTERNATIVE" and (status == "CONTACT" or offer_expires_at <= now):
         return HOLD_ENDED
 
     conn.execute(

@@ -16,7 +16,9 @@ from app.feed import DELAY_5H
 from app.messages import notification_text
 
 MAX_EXPLANATION_CHARS = 1500
-REFUND_ONLY_TOKEN_LIFETIME = timedelta(hours=24)  # a refund-only case has no hold, so no hold expiry to follow
+# How long a refund stays selectable when no alternative is held (a cancellation). For a delay it is until the
+# new departure time.
+REFUND_LIFETIME = timedelta(days=14)
 
 
 def _money_from_text(value):
@@ -175,10 +177,12 @@ def _store(
 
     # 3. The token: only for a case with offers. It lives as long as the longest hold.
     token = token_expires_at = None
-    if alternatives:
+    # The link lives as long as the refund, which is promised from the start: the new departure time of a delay,
+    # 14 days otherwise. Alternatives still end at their own time (pages.py answers 409 for them).
+    if refund:
+        token, token_expires_at = secrets.token_urlsafe(32), delayed[3] if delayed else now + REFUND_LIFETIME
+    elif alternatives:
         token, token_expires_at = secrets.token_urlsafe(32), max(o.expires_at for o in alternatives)
-    elif refund:
-        token, token_expires_at = secrets.token_urlsafe(32), now + REFUND_ONLY_TOKEN_LIFETIME
     new_status = "OFFERED" if alternatives else "CONTACT"
     if not offers:
         explanation = None  # no offers: the traveler is asked to contact a representative and there is no rights block

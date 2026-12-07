@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS seat_block (
 -- A hold: seats kept on one flight for one case.
 -- UNIQUE (case_id, seat_block_id) is the idempotency key: the same case asking
 -- for the same flight again gets the same hold.
--- expires_at is only stored here. The job that releases old holds comes in M2.
+-- A hold past expires_at is released by POST /seat-holds/expire (trips-service calls it).
 CREATE TABLE IF NOT EXISTS seat_hold (
     id            bigserial   PRIMARY KEY,
     seat_block_id bigint      NOT NULL REFERENCES seat_block (id),
