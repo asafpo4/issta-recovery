@@ -2,6 +2,8 @@
 
 import psycopg
 
+from app.messages import conflict_text
+
 # One case per ACTIVE booking with a leg on the flight. The case is OPEN, unless the booking
 # already has a case from another disruption: then it is CONTACT (the spec: a second case only
 # sends the contact email). The EXISTS sees the cases committed before this statement. The new
@@ -39,3 +41,31 @@ def open_cases(conn: psycopg.Connection, disruption_id: int, flight_id: int) -> 
     opened = conn.execute(OPEN_CASES, {"disruption_id": disruption_id, "flight_id": flight_id}).rowcount
     conn.execute(CANCEL_SEGMENTS, {"flight_id": flight_id})
     return opened
+
+
+# The feed disagrees with itself: every affected booking gets a CONTACT case at once.
+OPEN_CONFLICT_CASES = """
+    INSERT INTO case_ (booking_id, disruption_id, status)
+    SELECT DISTINCT s.booking_id, %(disruption_id)s::bigint, 'CONTACT'
+    FROM segment s
+    JOIN booking b ON b.id = s.booking_id
+    WHERE s.flight_id = %(flight_id)s AND b.status = 'ACTIVE'
+    ON CONFLICT (booking_id, disruption_id) DO NOTHING
+    RETURNING id
+"""
+
+
+def open_conflict_cases(conn: psycopg.Connection, disruption_id: int, flight_id: int) -> int:
+    """Open the cases of a CONFLICT disruption, each with its notification. Returns the cases opened.
+
+    No job and no agent: there is nothing to plan, so trips-service writes the notification itself.
+    The legs stay as they are, because we do not know that the flight is cancelled. Does not commit.
+    """
+    cases = conn.execute(OPEN_CONFLICT_CASES, {"disruption_id": disruption_id, "flight_id": flight_id}).fetchall()
+    flight = conn.execute(
+        "SELECT flight_number, direction, airport_code, scheduled_time FROM flight WHERE id = %s", (flight_id,)
+    ).fetchone()
+    body = conflict_text(*flight)
+    for (case_id,) in cases:
+        conn.execute("INSERT INTO notification (case_id, channel, body) VALUES (%s, 'email', %s)", (case_id, body))
+    return len(cases)

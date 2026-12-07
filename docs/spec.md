@@ -15,7 +15,7 @@ When an Issta flight is disrupted, an AI agent prepares a repaired trip (flight,
 
 About 1,000 travelers, **seeded** at each start (add-only) on **real** flights, so real cancellations hit them.
 
-**Assumptions** (these cases are not handled): (1) A flight is disrupted once. The first cancellation, early departure or 2h+ delay is final; later updates are ignored. (2) Only direct international Israir flights to or from Ben Gurion (domestic Eilat flights follow separate regulations). (3) Flight duration is fixed: arrival delay equals departure delay. (4) All times are Israel time. (5) No strikes, and no refusals for religious, medical or security reasons. (6) Disruptions are handled in arrival order. (7) "Extraordinary circumstances" never apply. (8) The feed's scheduled time of a flight never changes. (9) Amounts are known only for 2026 and listed airports.
+**Assumptions** (these cases are not handled): (1) A flight is disrupted once: the first cancellation, conflicting report, early departure or 2h+ delay is final. (2) Only direct international Israir flights to or from Ben Gurion (domestic Eilat flights follow separate regulations). (3) Flight duration is fixed: arrival delay equals departure delay. (4) All times are Israel time. (5) No strikes, and no refusals for religious, medical or security reasons. (6) Disruptions are handled in arrival order. (7) "Extraordinary circumstances" never apply. (8) The feed's scheduled time of a flight never changes. (9) Amounts are known only for 2026 and listed airports.
 
 **Business assumptions** (not law): the 920 / 1,840 / 3,060 NIS package ticket price covers the whole ticket; food and transfer costs are fixed amounts; a refund before the trip also cancels the hotel, returns what was paid, and Issta bears the penalty.
 
@@ -38,7 +38,7 @@ flowchart LR
 ```mermaid
 flowchart LR
     L[flight-watcher Lambda] -->|status| T[trips-service]
-    S[suppliers-sim] -->|schedule-change webhook| T
+    S[suppliers-sim] <-->|schedule-change webhook| T
     T -->|one job per flight| Q[[SQS + DLQ]] --> A[agent-service]
     T -->|execute: HTTP| A
     A -->|HTTP| T
@@ -48,10 +48,10 @@ flowchart LR
 
 | Service | Responsibility and owned data |
 |---|---|
-| `trips-service` | The Issta slice: traveler page and email (SES). Keeps only feed flights with bookings. Owns bookings, segments, hotel stays, disruptions, cases, offers, notifications |
-| `suppliers-sim` | Israir seat blocks, hotels (owns holds and reservations); the airline that sends schedule changes |
+| `trips-service` | Traveler page, email (SES). Merges feed rows; keeps flights with bookings. Owns bookings, segments, hotel stays, disruptions, cases, offers, notifications |
+| `suppliers-sim` | Israir seat blocks, hotels (owns holds and reservations); the airline that sends schedule changes; blocks flights the feed reports |
 | `agent-service` | LangGraph agent, legal rules engine, saga executor. No business data |
-| `flight-watcher` | Lambda, every 15 min: queries data.gov.il (`CHOPER` = `6H`), drops domestic rows (`CHLOCCT` = `ISRAEL`), normalizes, posts the rest. No data |
+| `flight-watcher` | Lambda, every 15 min: queries data.gov.il (`CHOPER` = `6H`), drops domestic rows (`CHLOCCT` = `ISRAEL`), posts the rest. No data |
 
 ## 5. AI in the product
 

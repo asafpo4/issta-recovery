@@ -1,11 +1,17 @@
-"""The airline webhook: suppliers-sim tells trips-service that a flight is cancelled (CNL)."""
+"""The two ways trips-service hears about a flight, both with the same secret key.
 
+POST /webhooks/airline: suppliers-sim, as the airline, reports a cancelled flight (CNL).
+POST /webhooks/flight-status: the flight-watcher posts the rows of the data.gov.il feed (FR1).
+"""
+
+import logging
 import secrets
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from typing import Literal
+from typing import Any, Literal
 
+import httpx2
 import psycopg
 from botocore.client import BaseClient
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -14,11 +20,17 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 
 from app.config import get_settings
 from app.db import connect
-from app.disruptions import record_disruption
+from app.disruptions import FEED, record_disruption
+from app.feed import CONFLICT, NONE, normalize
 from app.jobs import JobSendError, send_disruption_job
 from app.queue import get_sqs_client
+from app.suppliers import BlockCancelError, cancel_block, get_suppliers_client
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
+log = logging.getLogger(__name__)
+
+MAX_FEED_ROWS = 1000  # the watcher asks data.gov.il for at most this many
+DELAY_MINUTES = 120  # only counted for now; PR 9 acts on delays
 
 Direction = Literal["D", "A"]
 
@@ -94,3 +106,82 @@ def receive_airline_notice(
     # 3. Answer. accepted = new, 202. duplicate and ignored are both 200, with the word in the body.
     status = 202 if recording.answer == "accepted" else 200
     return JSONResponse(status_code=status, content={"status": recording.answer})
+
+
+class FeedRows(BaseModel):
+    """The body of the watcher. The rows are not checked here: normalize() skips and counts a dirty one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rows: list[Any] = Field(max_length=MAX_FEED_ROWS)
+
+
+def get_received_at() -> datetime:
+    # The feed has no notice time, so the notice is the moment we learned of it.
+    return datetime.now(timezone.utc)
+
+
+@router.post("/flight-status", dependencies=[Depends(verify_webhook_key)])
+def receive_flight_status(
+    body: FeedRows,
+    conn: psycopg.Connection = Depends(get_db),
+    sqs: BaseClient = Depends(get_sqs),
+    suppliers: httpx2.Client = Depends(get_suppliers_client),
+    now: datetime = Depends(get_received_at),
+) -> dict[str, int]:
+    """The same feed arrives every 15 minutes, so every step here is safe to repeat."""
+    flights, skipped = normalize(body.rows)
+    counts = {
+        "rows": len(body.rows),
+        "skipped": skipped,
+        "flights": len(flights),
+        "accepted": 0,
+        "duplicate": 0,
+        "ignored": 0,
+        "conflicts": 0,
+        "delayed_2h": 0,
+    }
+    disrupted, unsent = [], []
+
+    # 1. Record. Each flight is committed on its own.
+    for flight in flights:
+        if flight.verdict == NONE:
+            # Nothing is stored: the first stored disruption is final, and delays belong to PR 9.
+            counts["delayed_2h"] += flight.delay_minutes >= DELAY_MINUTES
+            continue
+        disrupted.append(flight)
+        counts["conflicts"] += flight.verdict == CONFLICT
+        recording = record_disruption(
+            conn,
+            flight_number=flight.flight_number,
+            direction=flight.direction,
+            scheduled_time=flight.scheduled_time,
+            notice_at=now,
+            disruption_type=flight.verdict,
+            source=FEED,
+        )
+        counts[recording.answer] += 1
+        if recording.answer != "ignored" and not recording.job_sent:
+            unsent.append(recording.disruption_id)
+
+    # 2. Block the seats of EVERY reported flight (with or without our bookings) before any job is sent,
+    #    so agent-service can never offer one of them as an alternative to another.
+    try:
+        for flight in disrupted:
+            cancel_block(suppliers, flight.flight_number, flight.direction, flight.scheduled_time)
+    except BlockCancelError as exc:
+        # No job was sent. The disruptions stay committed, and the next run does the rest.
+        log.warning("flight-status: seat blocks not marked: %s", exc)
+        raise HTTPException(status_code=502, detail="suppliers-sim did not block the seats") from None
+
+    # 3. Send the jobs. One failure does not stop the others.
+    failed = 0
+    for disruption_id in unsent:
+        try:
+            send_disruption_job(conn, sqs, get_settings(), disruption_id)
+        except JobSendError:
+            failed += 1
+    log.info("flight-status: %s jobs_failed=%s", counts, failed)
+    if failed:
+        raise HTTPException(status_code=502, detail="The job queue did not accept every job")
+    return counts
