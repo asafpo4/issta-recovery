@@ -158,14 +158,13 @@ def test_a_refund_only_contact_case_makes_no_agent_call_and_goes_straight_to_don
 @pytest.mark.parametrize(
     "respond",
     [
-        lambda r: httpx2.Response(409, json={"error": SECRET}),
         lambda r: httpx2.Response(502, json={"error": SECRET}),
         lambda r: httpx2.Response(500, content=SECRET),
         lambda r: httpx2.Response(200, content=SECRET),
         lambda r: (_ for _ in ()).throw(httpx2.ReadTimeout(SECRET)),
         lambda r: (_ for _ in ()).throw(httpx2.ConnectError(SECRET)),
     ],
-    ids=["409", "502", "500", "bad-200", "timeout", "unreachable"],
+    ids=["502", "500", "bad-200", "timeout", "unreachable"],
 )
 def test_a_failed_agent_leaves_the_case_chosen_and_leaks_nothing(api, db, respond, caplog):
     case = two_alternatives(db)
@@ -181,6 +180,27 @@ def test_a_failed_agent_leaves_the_case_chosen_and_leaks_nothing(api, db, respon
     assert now["segments"] == {"outbound": ("6H123", "cancelled")}
     assert now["notes"] == []
     assert page.status_code == 200 and "not finished it yet" in page.text and "Finish now" in page.text
+    text = response.text + page.text + "\n".join(r.getMessage() for r in caplog.records)
+    for forbidden in (SECRET, KEY, "127.0.0.1:9"):
+        assert forbidden not in text
+
+
+def test_a_409_fails_the_choice_at_once_and_leaks_nothing(api, db, caplog):
+    case = two_alternatives(db)
+    use(FakeAgent(lambda r: httpx2.Response(409, json={"error": SECRET})))
+
+    with caplog.at_level(logging.DEBUG):
+        response = choose(api, case, 0)
+        page = api.get(f"/offers/{case.token}")
+        again = choose(api, case, 1)  # the other alternative
+
+    assert response.status_code == 303
+    now = state(db, case)
+    assert now["case"] == "CONTACT" and now["booking"] == "ACTIVE"
+    assert now["segments"] == {"outbound": ("6H123", "cancelled")}
+    assert len(now["notes"]) == 1
+    assert "Choose the refund" in page.text and "Choose this flight" not in page.text
+    assert again.status_code == 409
     text = response.text + page.text + "\n".join(r.getMessage() for r in caplog.records)
     for forbidden in (SECRET, KEY, "127.0.0.1:9"):
         assert forbidden not in text

@@ -2,7 +2,7 @@
 
 One function calls, nothing else. A failure raises AgentError, and the message of that error has only a
 status code or an error class name: never the URL, the answer body or the key. There is no retry here:
-the case stays CHOSEN and the traveler presses the button again (see choice.py).
+choice.py decides what a failure means, and the timer retries.
 """
 
 import logging
@@ -25,6 +25,23 @@ AGENT_READ_TIMEOUT_S = 20
 
 class AgentError(Exception):
     """agent-service did not finish the choice."""
+
+    def __init__(self, message: str, confirmed: int | None = None):
+        super().__init__(message)
+        self.confirmed = confirmed  # the hold that WAS confirmed, when only a release failed
+
+
+class AgentConflict(AgentError):
+    """409: the hold to confirm is lost. Trying again cannot work."""
+
+
+def _confirmed(response: httpx2.Response) -> int | None:
+    # Only this one number is taken from the error body.
+    try:
+        value = response.json()["error"]["details"]["confirmed"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return value if type(value) is int else None
 
 
 @lru_cache
@@ -56,8 +73,11 @@ def post_execute(
     except httpx2.HTTPError as exc:
         # "from None": the chained error can carry the URL.
         raise AgentError(f"agent-service did not answer ({type(exc).__name__})") from None
+    if response.status_code == 409:
+        raise AgentConflict("agent-service answered status 409")
     if response.status_code != 200:
-        raise AgentError(f"agent-service answered status {response.status_code}")
+        confirmed = _confirmed(response) if response.status_code == 502 else None
+        raise AgentError(f"agent-service answered status {response.status_code}", confirmed)
     try:
         done = response.json().get("status") == "done"
     except (ValueError, AttributeError):  # not JSON, or JSON that is not an object

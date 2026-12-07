@@ -71,6 +71,9 @@ CREATE TABLE IF NOT EXISTS case_ (
 -- of the migration, so they also get 10 minutes.
 ALTER TABLE case_ ADD COLUMN IF NOT EXISTS opened_at timestamptz NOT NULL DEFAULT now();
 
+-- Step 10.3: how many times the TIMER retried a CHOSEN case that did not finish (the traveler's clicks do not count).
+ALTER TABLE case_ ADD COLUMN IF NOT EXISTS choice_attempts integer NOT NULL DEFAULT 0;
+
 -- Step 7.6: the rights text of the case (written by agent-service). IF NOT EXISTS: safe on a database that
 -- already has the table, and when this file runs again.
 ALTER TABLE case_ ADD COLUMN IF NOT EXISTS explanation text;

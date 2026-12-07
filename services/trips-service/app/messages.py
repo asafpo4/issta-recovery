@@ -149,6 +149,34 @@ def expired_delay_text(
     return "\n".join(lines)
 
 
+CHOICE_FAILED = "We could not complete your choice of a replacement flight."
+
+
+def failed_choice_text(refund_amount: Decimal | None, compensation: Decimal | None, link: str | None) -> str:
+    """The contact email when a choice failed (a cancelled flight, or a delayed one that already left)."""
+    lines = [f"{CHOICE_FAILED} {CONTACT}"]
+    if link:
+        lines.append(
+            f"Refund: {format_nis(refund_amount)}. Compensation with the refund: {format_money(compensation)}."
+        )
+        lines.append(f"You can still choose the refund here: {link}")
+    return "\n".join(lines)
+
+
+def failed_delay_choice_text(
+    flight_number: str, direction: str, airport_code: str, new_time: datetime, link: str | None
+) -> str:
+    """The email when a choice of a delayed traveler failed: the flight is kept, nothing is needed."""
+    lines = [
+        *delayed_header(flight_number, direction, airport_code, new_time),
+        CHOICE_FAILED,
+        f"You keep your flight and do not need to do anything: it departs at {format_time(new_time)} (Israel time).",
+    ]
+    if link:
+        lines.append(f"If you prefer a refund, you can choose it until then: {link}")
+    return "\n".join(lines)
+
+
 def delay_no_answer_text(
     flight_number: str, direction: str, airport_code: str, new_time: datetime, departed: bool
 ) -> str:

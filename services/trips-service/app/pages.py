@@ -255,8 +255,8 @@ def choose_and_finish(
     result = choose_offer(conn, token, offer_id, now)
     if isinstance(result, Page):
         return result
-    # Every outcome is the same answer: the page shows whether the case is DONE or still CHOSEN.
-    finish_choice(conn, agent, key, result)
+    # Every outcome is the same answer: the page shows DONE, still CHOSEN, or the offers left after a failed choice.
+    finish_choice(conn, agent, key, result, now)
     return None
 
 

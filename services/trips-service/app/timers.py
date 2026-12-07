@@ -5,6 +5,7 @@
 2. An OFFERED case with every alternative expired: CONTACT and the email. The refund link keeps the expiry it
    was given when the offers were stored (14 days, or the new departure time of a delay).
 3. suppliers-sim releases the holds that ended, except those of a choice that is still being run.
+retry_choices (a separate call, made first) runs the choices that did not finish (choice.py).
 
 Safe to run twice at the same time: each case is changed in its own transaction, which locks the row and
 checks it again, so the second run finds nothing to do. The choice (pages.py) locks the same row.
@@ -18,6 +19,7 @@ from datetime import datetime, timedelta
 import httpx2
 import psycopg
 
+from app.choice import CASE_FACTS, finish_choice
 from app.feed import DELAY_5H
 from app.messages import delay_no_answer_text, expired_delay_text, expired_text, notification_text
 from app.suppliers import ExpireError, expire_holds
@@ -25,6 +27,7 @@ from app.suppliers import ExpireError, expire_holds
 log = logging.getLogger(__name__)
 
 OPEN_LIMIT = timedelta(minutes=10)
+RETRY_AFTER = timedelta(minutes=1)  # a click that is still running is left alone
 
 STALE_OPEN = "SELECT id FROM case_ WHERE status = 'OPEN' AND opened_at <= %s ORDER BY id"
 EXPIRED_OFFERED = """
@@ -32,17 +35,6 @@ EXPIRED_OFFERED = """
     WHERE c.status = 'OFFERED' AND NOT EXISTS (
         SELECT 1 FROM offer o WHERE o.case_id = c.id AND o.kind = 'ALTERNATIVE' AND o.expires_at > %s)
     ORDER BY c.id
-"""
-# delayed: a delay (type DELAY_5H) whose legs are still 'time_changed'. A cancellation after a delay cancels the legs.
-FACTS = """
-    SELECT f.flight_number, f.direction, f.airport_code, d.new_time, b.status,
-           d.type = %s AND EXISTS (SELECT 1 FROM segment s WHERE s.booking_id = c.booking_id
-                                   AND s.flight_id = d.flight_id AND s.status = 'time_changed')
-    FROM case_ c
-    JOIN booking b ON b.id = c.booking_id
-    JOIN disruption d ON d.id = c.disruption_id
-    JOIN flight f ON f.id = d.flight_id
-    WHERE c.id = %s
 """
 WAITING_CHOICE_HOLDS = """
     SELECT o.hold_id FROM case_ c JOIN offer o ON o.id = c.chosen_offer_id
@@ -64,7 +56,7 @@ def _close_one_open(conn: psycopg.Connection, case_id: int, now: datetime) -> No
         if locked is None:
             return  # the offers arrived, or another run was first
         flight_number, direction, airport_code, new_time, _, delayed = conn.execute(
-            FACTS, (DELAY_5H, case_id)
+            CASE_FACTS, (DELAY_5H, case_id)
         ).fetchone()
         conn.execute("UPDATE case_ SET status = 'CONTACT' WHERE id = %s", (case_id,))
         if delayed:
@@ -84,7 +76,7 @@ def _expire_one(conn: psycopg.Connection, case_id: int, now: datetime, base_url:
             "SELECT token, token_expires_at FROM case_ WHERE id = %s", (case_id,)
         ).fetchone()
         flight_number, direction, airport_code, new_time, booking_status, delayed = conn.execute(
-            FACTS, (DELAY_5H, case_id)
+            CASE_FACTS, (DELAY_5H, case_id)
         ).fetchone()
         conn.execute("UPDATE case_ SET status = 'CONTACT' WHERE id = %s", (case_id,))
         # No email when the link is already dead (a delayed flight has left, or the refund ran out) or the booking is closed.
@@ -118,6 +110,13 @@ def run_timers(conn: psycopg.Connection, suppliers: httpx2.Client, now: datetime
         expire_holds(suppliers, now, keep)  # no transaction is open during the call
     except ExpireError as exc:
         log.warning("expired holds not released, the next run tries again: %s", exc)
+
+
+def retry_choices(conn: psycopg.Connection, agent: httpx2.Client, key: str, now: datetime) -> None:
+    """Run again every choice that is still CHOSEN. The connection must have no open transaction."""
+    query = "SELECT id FROM case_ WHERE status = 'CHOSEN' AND chosen_at <= %s ORDER BY id"
+    for case_id in _due(conn, query, now - RETRY_AFTER):
+        finish_choice(conn, agent, key, case_id, now, from_timer=True)
 
 
 class TimerThread(threading.Thread):
