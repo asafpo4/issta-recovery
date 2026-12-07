@@ -41,7 +41,7 @@ import httpx2
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
-from app.allocation import allocate, build_problem
+from app.allocation import FlightKey, allocate, build_problem
 from app.allocation_choice import AllocationChoice, choose_allocation
 from app.candidates import fetch_nearby_blocks, find_candidates
 from app.explain import Draft, explain_once
@@ -51,6 +51,7 @@ from app.jobs import CaseInfo, Job
 from app.law import Passage, Situation, situation_of, template_text
 from app.llm import LlmClient, LlmError
 from app.llm_allocation import facts_from_ranked
+from app.priority import add_costs, case_facts, hotel_outcome, sort_by_cost, stake
 from app.rag import MAX_PASSAGES, FileRetriever, LawRetriever, RagError
 from app.ranking import RankedCandidate, rank_candidates
 from app.rules.amounts import AmountsNotFound, AmountsTable
@@ -108,6 +109,20 @@ def hotel_allows(job: Job, case: CaseInfo, candidate: RankedCandidate) -> bool:
         case.hotel, case.leg, candidate.block.scheduled_time, job.flight.scheduled_time, job.notice_at
     )
     return outcome is not None and within_cap(outcome, case.passenger_count)
+
+
+def hotel_outcomes(job: Job, cases: list[CaseInfo], ranked: dict) -> dict:
+    """(case id, flight) -> what that flight does to the hotel, for the cases that have one."""
+    outcomes = {}
+    for case in cases:
+        for candidate in ranked[case.case_id]:
+            outcome = hotel_outcome(job, case, candidate)
+            if outcome is not None:
+                block = candidate.block
+                flight = FlightKey(flight_number=block.flight_number, direction=block.direction,
+                                   scheduled_time=block.scheduled_time)
+                outcomes[(case.case_id, flight)] = outcome
+    return outcomes
 
 
 def alternative_offers(held: CaseHolds) -> list[Offer]:
@@ -265,7 +280,11 @@ def build_graph(deps: JobGraphDeps):
                          ranked=state["ranked"])
         stored = save_plan(deps.trips_client, deps.internal_key, job.disruption_id, plan.model_dump(mode="json"),
                            f"d{job.disruption_id}-plan")
-        return from_plan(parse_plan(stored), state["open_cases"])
+        saved = from_plan(parse_plan(stored), state["open_cases"])
+        # The stored plan has no costs. When it is our own allocation, keep our choice: the trace needs its totals.
+        if saved["choice"].allocation == choice.allocation:
+            saved["choice"] = choice
+        return saved
 
     def compute_amounts(state: JobState) -> JobState:
         # The refund and compensation amounts need the distance tier. If the airport or the year is unknown the
@@ -312,21 +331,25 @@ def build_graph(deps: JobGraphDeps):
                 find_candidates(job.flight, c.passenger_count, state["blocks"], now),
                 state["amounts"][c.case_id],
             )
-            ranked[c.case_id] = [candidate for candidate in found if hotel_allows(job, c, candidate)]
+            allowed = [candidate for candidate in found if hotel_allows(job, c, candidate)]
+            ranked[c.case_id] = sort_by_cost(job, c, allowed)
         return {"ranked": ranked}
 
     def choose(state: JobState) -> JobState:
         # The AI step. The model only CHOOSES among the candidates the rules approved; choose_allocation checks
         # its answer in code and falls back to allocate() when anything is wrong. build_problem failing is a
         # bug in our data, not a model failure: it leaves the node, as it always did.
-        problem = build_problem(state["open_cases"], state["ranked"])
+        job, cases, ranked, amounts = state["job"], state["open_cases"], state["ranked"], state["amounts"]
+        stakes = {c.case_id: stake(job, c, ranked[c.case_id], amounts[c.case_id]) for c in cases}
+        problem = build_problem(cases, ranked, stakes)
         try:
-            facts = facts_from_ranked(state["ranked"])
+            facts = add_costs(facts_from_ranked(ranked), ranked, hotel_outcomes(job, cases, ranked))
         except ValueError:
             # The facts for the prompt cannot be made: that is a failure of the model path, not of the job.
             choice = AllocationChoice(allocation=allocate(problem), source="fallback", reason="prompt_error")
         else:
-            choice = choose_allocation(problem, facts, deps.llm)
+            bookings = {c.case_id: case_facts(job, c, amounts[c.case_id]) for c in cases}
+            choice = choose_allocation(problem, facts, deps.llm, bookings)
         # Only the source and the reason code: never the prompt, the answer or a flight.
         logger.info("allocation source=%s reason=%s", choice.source, choice.reason or "none")
         return {"choice": choice}

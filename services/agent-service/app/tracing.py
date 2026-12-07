@@ -72,6 +72,15 @@ def summarize_job(job: Job) -> dict:
     }
 
 
+COST_FIELDS = ("fallback_hotel_cost", "model_hotel_cost", "fallback_total_cost", "model_total_cost")
+
+
+def _costs(choice) -> dict:
+    """The totals of the allocation, in NIS, for the whole job. Never a value of one booking."""
+    values = {name: getattr(choice, name, None) for name in COST_FIELDS}
+    return {name: float(value) for name, value in values.items() if value is not None}
+
+
 def _cases_with_option(state: dict) -> int:
     return sum(1 for entry in state["choice"].allocation.cases if entry.options)
 
@@ -150,6 +159,7 @@ _OUTPUTS: dict[str, Callable[[dict], dict]] = {
         "source": s["choice"].source,
         "reason": s["choice"].reason or "none",
         "cases_with_option": _cases_with_option(s),
+        **_costs(s["choice"]),
     },
     "hold": lambda s: {
         "holds": _holds(s),
@@ -227,7 +237,7 @@ class _Run:
             # Langfuse (5.3.0) cannot change the TRACE metadata after the trace has started, so the source and
             # the reason go on the root span's metadata and output.
             self._root.update(
-                output={"allocation_source": source, "allocation_reason": reason, "holds": holds},
+                output={"allocation_source": source, "allocation_reason": reason, "holds": holds, **_costs(choice)},
                 metadata={"allocation_source": source, "allocation_reason": reason},
             )
 

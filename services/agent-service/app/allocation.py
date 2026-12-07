@@ -6,6 +6,9 @@ can be parsed into the same shape. Two separate parts:
   allocate          the deterministic allocation (and the fallback when the model fails, spec line 92);
   check_allocation  a validator that can check ANY allocation, ours or a model's.
 
+The order of the bookings: the highest stake first (priority.py: who loses the most money without its best
+flight). If that order serves fewer passengers than "larger booking first", the larger-first order is used.
+
 Rules (spec lines 11, 62, 77): a booking is never split, up to 2 alternatives per case on 2 different
 flights, both are held (so both use seats), and everyone gets a first option before anyone gets a second.
 Only OPEN cases come in. CONTACT cases are skipped by the caller.
@@ -14,6 +17,7 @@ Not here: holds (4.7), saving the plan (PR 10).
 """
 
 from collections import Counter
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -44,7 +48,8 @@ class FlightSeats(_Strict):
 class AllocationCase(_Strict):
     case_id: int
     passenger_count: Annotated[int, Field(ge=1)]
-    candidates: list[FlightKey]  # best first (the output of rank_candidates), never cut
+    candidates: list[FlightKey]  # best first (cheapest, then the legal ranking), never cut
+    stake: Decimal = Decimal(0)  # how much more it costs without its best flight
 
 
 class AllocationProblem(_Strict):
@@ -71,6 +76,9 @@ class AllocationProblem(_Strict):
 class CaseAllocation(_Strict):
     case_id: int
     options: list[FlightKey]  # 0, 1 or 2 flights, first option first
+    # The case's place in the priority order (1 = first), saved with the plan so the holds use the same order,
+    # also on a retry. 0 for every case: the order is "larger booking first".
+    turn: int = 0
 
 
 class Allocation(_Strict):
@@ -85,6 +93,16 @@ def order_cases(cases: list) -> list:
     return sorted(cases, key=lambda c: (-c.passenger_count, c.case_id))
 
 
+def priority_order(cases: list[AllocationCase]) -> list[AllocationCase]:
+    return sorted(cases, key=lambda c: (-c.stake, -c.passenger_count, c.case_id))
+
+
+def covered_passengers(allocation: Allocation, problem: AllocationProblem) -> int:
+    """The passengers of the cases that have at least one option: what the allocation actually serves."""
+    passengers = {case.case_id: case.passenger_count for case in problem.cases}
+    return sum(passengers[entry.case_id] for entry in allocation.cases if entry.options)
+
+
 def _first_that_fits(case: AllocationCase, remaining: dict, skip: FlightKey | None) -> FlightKey | None:
     for flight in case.candidates:
         if flight != skip and remaining[flight] >= case.passenger_count:
@@ -92,12 +110,11 @@ def _first_that_fits(case: AllocationCase, remaining: dict, skip: FlightKey | No
     return None
 
 
-def allocate(problem: AllocationProblem) -> Allocation:
+def _two_passes(problem: AllocationProblem, ordered: list[AllocationCase]) -> Allocation:
     """Pass 1: every case, in order, takes its best candidate that still has enough seats.
     Pass 2: the same, for a second option on a different flight. All of pass 1 comes before pass 2."""
     remaining = {f.flight: f.free for f in problem.flights}  # a copy: the problem is not changed
     options: dict[int, list[FlightKey]] = {c.case_id: [] for c in problem.cases}
-    ordered = order_cases(problem.cases)
 
     for case in ordered:  # pass 1
         flight = _first_that_fits(case, remaining, skip=None)
@@ -113,7 +130,20 @@ def allocate(problem: AllocationProblem) -> Allocation:
             remaining[flight] -= case.passenger_count
             options[case.case_id].append(flight)
 
-    return Allocation(cases=[CaseAllocation(case_id=cid, options=options[cid]) for cid in sorted(options)])
+    by_size = order_cases(problem.cases)
+    turns = {c.case_id: turn for turn, c in enumerate(ordered, start=1)} if ordered != by_size else {}
+    return Allocation(cases=[
+        CaseAllocation(case_id=cid, options=options[cid], turn=turns.get(cid, 0)) for cid in sorted(options)
+    ])
+
+
+def allocate(problem: AllocationProblem) -> Allocation:
+    """Two passes in priority order, unless that serves fewer passengers than larger-first."""
+    by_priority = _two_passes(problem, priority_order(problem.cases))
+    by_size = _two_passes(problem, order_cases(problem.cases))
+    if covered_passengers(by_priority, problem) < covered_passengers(by_size, problem):
+        return by_size
+    return by_priority
 
 
 def _flight_text(flight: FlightKey) -> str:
@@ -197,7 +227,9 @@ def _key(candidate: RankedCandidate) -> FlightKey:
     return FlightKey(flight_number=block.flight_number, direction=block.direction, scheduled_time=block.scheduled_time)
 
 
-def build_problem(cases: list[CaseInfo], ranked: dict[int, list[RankedCandidate]]) -> AllocationProblem:
+def build_problem(
+    cases: list[CaseInfo], ranked: dict[int, list[RankedCandidate]], stakes: dict[int, Decimal] | None = None
+) -> AllocationProblem:
     """The plain input from the job's OPEN cases and the ranked candidates of each (by case id).
     The caller skips CONTACT cases. A flight must have the same free seats everywhere, else ValueError."""
     free: dict[FlightKey, int] = {}
@@ -210,7 +242,8 @@ def build_problem(cases: list[CaseInfo], ranked: dict[int, list[RankedCandidate]
                 raise ValueError("one flight has two different free seat counts")
             candidates.append(key)
         allocation_cases.append(
-            AllocationCase(case_id=case.case_id, passenger_count=case.passenger_count, candidates=candidates)
+            AllocationCase(case_id=case.case_id, passenger_count=case.passenger_count, candidates=candidates,
+                           stake=(stakes or {}).get(case.case_id, Decimal(0)))
         )
     return AllocationProblem(
         flights=[FlightSeats(flight=key, free=seats) for key, seats in free.items()], cases=allocation_cases

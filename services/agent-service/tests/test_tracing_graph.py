@@ -106,7 +106,10 @@ def test_the_numbers_of_every_span_for_the_real_flight_565_job(settings, traced)
         "scheduled_time": "2026-12-03T16:20:00Z", "notice_at": "2026-11-30T16:20:00Z",
         "open_cases": 2, "contact_cases": 1, "passengers": 4,
     }
-    assert output_of(root) == {"allocation_source": "model", "allocation_reason": "none", "holds": 3}
+    # Both first choices are the exempt 569 and nobody has a hotel: all four totals are 0.
+    totals = {"fallback_hotel_cost": 0.0, "model_hotel_cost": 0.0,
+              "fallback_total_cost": 0.0, "model_total_cost": 0.0}
+    assert output_of(root) == {"allocation_source": "model", "allocation_reason": "none", "holds": 3, **totals}
     assert attr(root, "langfuse.observation.metadata.allocation_source") == "model"
     assert output_of(traced.named("split_cases")) == {"open": 2, "contact": 1}
     assert output_of(traced.named("post_contact")) == {"posted": 1}
@@ -115,7 +118,9 @@ def test_the_numbers_of_every_span_for_the_real_flight_565_job(settings, traced)
     assert input_of(traced.named("rank")) == {"open": 2, "blocks": 4}
     assert output_of(traced.named("rank")) == {"candidates_per_case": {"1": 4, "2": 4}}
     assert input_of(traced.named("choose")) == {"cases": 2, "candidates": 8}
-    assert output_of(traced.named("choose")) == {"source": "model", "reason": "none", "cases_with_option": 2}
+    assert output_of(traced.named("choose")) == {
+        "source": "model", "reason": "none", "cases_with_option": 2, **totals,
+    }
     assert input_of(traced.named("hold")) == {"cases_with_option": 2}
     assert output_of(traced.named("hold")) == {"holds": 3, "cases_without_option": 0}
     assert output_of(traced.named("post_offers")) == {"posted": 2, "offers_total": 5}

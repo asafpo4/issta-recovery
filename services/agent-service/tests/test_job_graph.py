@@ -25,9 +25,9 @@ from test_handler import KEY, NOW, FakeSuppliers, FakeTrips, case, job, real_blo
 SECRET_MODEL_TEXT = "SECRET-MODEL-TEXT"
 
 # Labels follow time: F1 = 563 (12-03 08:10), F2 = 569 (12-03 15:45), F3 = 561 (12-04 07:00), F4 = 565 (12-04 13:25).
-# The fallback gives both cases [569, 563]. This answer is legal but different: case 1 gets 563 then 561,
-# case 2 gets 569 only. Each of the four flights has 14 free seats, so every choice fits.
-GOOD_ANSWER = '{"cases":[{"case_id":1,"options":["F1","F3"]},{"case_id":2,"options":["F2"]}]}'
+# The fallback gives both cases [569, 563]. This answer is legal but different, and costs no more (both first
+# choices are the exempt 569): case 1 gets 569 then 561, case 2 gets 569 only. Each of the four flights has 14 free seats, so every choice fits.
+GOOD_ANSWER = '{"cases":[{"case_id":1,"options":["F2","F3"]},{"case_id":2,"options":["F2"]}]}'
 
 
 def build(settings, suppliers, trips, llm):
@@ -62,10 +62,10 @@ def test_a_good_model_answer_decides_the_holds_and_the_offers(settings, caplog):
 
     suppliers, trips = run(settings, llm)
 
-    assert flights_of(trips, 1) == ["563", "561"]  # the fallback would give 569 and 563
+    assert flights_of(trips, 1) == ["569", "561"]  # the fallback would give 569 and 563
     assert flights_of(trips, 2) == ["569"]
-    # Holds: pass 1 = first choices (case 1 on 563, case 2 on 569), pass 2 = second choices (case 1 on 561).
-    assert [(h["case_id"], h["flight_number"]) for h in suppliers.hold_calls] == [("1", "563"), ("2", "569"), ("1", "561")]
+    # Holds: pass 1 = first choices (both on 569), pass 2 = second choices (case 1 on 561).
+    assert [(h["case_id"], h["flight_number"]) for h in suppliers.hold_calls] == [("1", "569"), ("2", "569"), ("1", "561")]
     assert len(llm.prompts) == 1  # one model call per job, not one per case
     assert allocation_log_lines(caplog) == ["allocation source=model reason=none"]
 

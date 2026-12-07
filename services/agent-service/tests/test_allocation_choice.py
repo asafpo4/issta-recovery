@@ -318,6 +318,7 @@ def test_the_reason_codes_are_the_agreed_list():
         "parse_error",
         "check_failed",
         "worse_coverage",
+        "worse_cost",
         "no_cases",
         "unexpected",
     )

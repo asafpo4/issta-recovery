@@ -1,7 +1,8 @@
 """The guardrail (6.3): the model proposes an allocation, the code decides which one is used.
 
-The model's allocation is used only when every step succeeds, check_allocation reports no violation, and it
-covers at least as many passengers as allocate(). In every other case the deterministic allocate() is used,
+The model's allocation is used only when every step succeeds, check_allocation reports no violation, it covers
+at least as many passengers as allocate(), and with the same number of passengers it does not cost more (hotel
+cost plus compensation of the first choices). People come before money. In every other case the deterministic allocate() is used,
 and the reason is a fixed code (it never holds the model's text, a flight number or a violation text).
 
 The model is not asked again after a bad answer: the client already retries once on a timeout or throttling,
@@ -9,12 +10,20 @@ and with temperature 0 a second ask of the same prompt gives the same answer.
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from decimal import Decimal
 from typing import Literal, get_args
 
-from app.allocation import Allocation, AllocationProblem, FlightKey, allocate, check_allocation
+from app.allocation import (
+    Allocation,
+    AllocationProblem,
+    FlightKey,
+    allocate,
+    check_allocation,
+    covered_passengers,
+)
 from app.llm import LlmClient, LlmError
-from app.llm_allocation import AllocationParseError, CandidateFacts, build_prompt, parse_allocation
+from app.llm_allocation import AllocationParseError, CandidateFacts, CaseFacts, build_prompt, parse_allocation
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +36,7 @@ ReasonCode = Literal[
     "parse_error",
     "check_failed",
     "worse_coverage",
+    "worse_cost",
     "no_cases",
     "unexpected",
 ]
@@ -45,12 +55,27 @@ class AllocationChoice:
     allocation: Allocation
     source: Literal["model", "fallback"]
     reason: ReasonCode | None  # None exactly when source is "model"
+    # For the trace only. None: not known (no case facts, no usable model answer, or a saved plan).
+    fallback_hotel_cost: Decimal | None = None
+    fallback_total_cost: Decimal | None = None
+    model_hotel_cost: Decimal | None = None
+    model_total_cost: Decimal | None = None
 
 
-def covered_passengers(allocation: Allocation, problem: AllocationProblem) -> int:
-    """The passengers of the cases that have at least one option: what the allocation actually serves."""
-    passengers = {case.case_id: case.passenger_count for case in problem.cases}
-    return sum(passengers[entry.case_id] for entry in allocation.cases if entry.options)
+def total_costs(
+    allocation: Allocation, facts: dict[tuple[int, FlightKey], CandidateFacts], case_facts: dict[int, CaseFacts]
+) -> tuple[Decimal, Decimal]:
+    """(hotel cost, hotel cost + compensation) over the FIRST choices. A case with none costs "no flight"."""
+    hotel = total = Decimal(0)
+    for entry in allocation.cases:
+        if entry.options:
+            fact = facts[(entry.case_id, entry.options[0])]
+            hotel += fact.hotel_cost
+            total += fact.hotel_cost + fact.compensation
+        else:
+            hotel += case_facts[entry.case_id].no_flight_hotel_cost
+            total += case_facts[entry.case_id].no_flight_cost
+    return hotel, total
 
 
 def _fall_back(fallback: Allocation, reason: ReasonCode, detail: str = "") -> AllocationChoice:
@@ -64,10 +89,11 @@ def _from_model(
     facts: dict[tuple[int, FlightKey], CandidateFacts],
     llm: LlmClient,
     fallback: Allocation,
+    case_facts: dict[int, CaseFacts] | None,
 ) -> AllocationChoice:
     """The model path. Every failure it can name returns the fallback with its code."""
     try:
-        prompt = build_prompt(problem, facts)
+        prompt = build_prompt(problem, facts, case_facts)
     except ValueError:
         return _fall_back(fallback, "prompt_error")
     try:
@@ -80,21 +106,35 @@ def _from_model(
         return _fall_back(fallback, "parse_error")
     if check_allocation(problem, proposed):
         return _fall_back(fallback, "check_failed")
-    if covered_passengers(proposed, problem) < covered_passengers(fallback, problem):
-        return _fall_back(fallback, "worse_coverage")
-    return AllocationChoice(allocation=proposed, source="model", reason=None)
+    costs = {}
+    if case_facts is not None:
+        costs["model_hotel_cost"], costs["model_total_cost"] = total_costs(proposed, facts, case_facts)
+    served, fallback_served = covered_passengers(proposed, problem), covered_passengers(fallback, problem)
+    if served < fallback_served:
+        return replace(_fall_back(fallback, "worse_coverage"), **costs)
+    if costs and served == fallback_served and costs["model_total_cost"] > total_costs(fallback, facts, case_facts)[1]:
+        return replace(_fall_back(fallback, "worse_cost"), **costs)
+    # The holds follow the same order as the fallback's plan.
+    turns = {entry.case_id: entry.turn for entry in fallback.cases}
+    proposed = Allocation(cases=[e.model_copy(update={"turn": turns[e.case_id]}) for e in proposed.cases])
+    return AllocationChoice(allocation=proposed, source="model", reason=None, **costs)
 
 
 def choose_allocation(
     problem: AllocationProblem,
     facts: dict[tuple[int, FlightKey], CandidateFacts],
     llm: LlmClient,
+    case_facts: dict[int, CaseFacts] | None = None,
 ) -> AllocationChoice:
     """The allocation to use: the model's when it passes every check, else allocate(problem) with the reason."""
     fallback = allocate(problem)  # pure code: computed first, so every fallback is exactly this
     if not problem.cases:
         return _fall_back(fallback, "no_cases")
     try:
-        return _from_model(problem, facts, llm, fallback)
+        choice = _from_model(problem, facts, llm, fallback, case_facts)
     except Exception as exc:  # any other error on the model path: the job must not crash
-        return _fall_back(fallback, "unexpected", type(exc).__name__)
+        choice = _fall_back(fallback, "unexpected", type(exc).__name__)
+    if case_facts is None or choice.reason == "prompt_error":
+        return choice
+    hotel, total = total_costs(fallback, facts, case_facts)
+    return replace(choice, fallback_hotel_cost=hotel, fallback_total_cost=total)
