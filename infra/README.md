@@ -194,7 +194,7 @@ stat -c %a ~/.ssh/asaf-issta-key.pem
 | 22 | Anywhere | GitHub Actions has changing addresses and CD uses SSH. Login is by key only |
 | 8000 | **My IP only** | The demo page has no `DEMO_KEY` yet (PR 13) |
 
-> **Do not open 8000 to the world before `DEMO_KEY` exists.** The PR 15 Lambda needs port 8000, so it is opened to the world then, after PR 13.
+> **Do not open 8000 to the world before `DEMO_KEY` exists.** The PR 15 Lambda needs port 8000: block 19 opens it to the world, and block 20.2 sets it back to **My IP**.
 
 Ports 8001, 8002 and 5432 are never opened.
 
@@ -662,6 +662,8 @@ aws sesv2 delete-email-identity --email-identity "$SES_ADDRESS"
 
 **Creates:** nothing. Stops the hourly charges. Still billed while stopped: the Elastic IP and both disks. *(own)*
 
+First, if the watcher's rule is enabled: switch it off and set port 8000 back to **My IP** (block 20.2).
+
 **Laptop.** Stop our instance. Expected: `stopping`.
 
 ```bash
@@ -950,6 +952,199 @@ sudo journalctl -u asaf-issta-agent --since "15 min ago" | grep "invalid job"
 6. **Console** → **Queues** (refresh): `asaf-issta-jobs-dlq` shows **1** message, `asaf-issta-jobs` shows **0**.
 
 **Clean up:** open `asaf-issta-jobs-dlq` → **Send and receive messages** → **Poll for messages** → open the message and check that its body is `asaf-issta dlq test` → select **only** it → **Delete**. **Never use Purge**: it would also delete real failed jobs.
+
+---
+
+## Block 17: IAM role `asaf-issta-lambda-role` (PR 15)
+
+**Creates:** one role that may only write logs. **Cost:** $0. *(own)*
+
+Blocks 17 to 21 use the AWS web console in **N. Virginia**. Button names in the console can differ a little. If you cannot find one, stop.
+
+**Console**
+
+1. **IAM** → **Roles** → **Create role**. → The "Select trusted entity" page opens.
+2. **AWS service**, use case **Lambda** → **Next**. → The permissions list opens.
+3. Search `AWSLambdaBasicExecutionRole`, tick it → **Next**. → The name page opens.
+4. **Role name**: `asaf-issta-lambda-role` → **Create role**. → A green "Role created" message.
+
+**Verify (laptop).** Expected: `AWSLambdaBasicExecutionRole` only.
+
+```bash
+aws iam list-attached-role-policies --role-name asaf-issta-lambda-role --query 'AttachedPolicies[].PolicyName' --output text
+```
+
+**Undo:** delete the function first (block 18), then **IAM** → **Roles** → `asaf-issta-lambda-role` → **Delete**.
+
+---
+
+## Block 18: the function and the feed check (PR 15)
+
+**Creates:** the function `asaf-issta-flight-watcher` and, at its first run, a log group. **Cost:** cents. **Needs:** block 17. Port 8000 stays at **My IP**. The instance may be stopped. *(own)*
+
+Do this **before** PR 15 is merged: the deploy updates this function and fails if it is missing.
+
+### 18.1 Create it
+
+1. **Laptop**, in the repository folder: copy the code. → Nothing is printed.
+
+```bash
+clip.exe < lambdas/flight-watcher/handler.py
+```
+
+2. **Console** → **Lambda** → **Create function** → **Author from scratch**. → The form opens.
+3. **Function name**: `asaf-issta-flight-watcher`. **Runtime**: **Python 3.12**. → Both are filled in.
+4. Open **Change default execution role** → **Use an existing role** → `asaf-issta-lambda-role`. → The role is selected.
+5. **Create function**. → The function page opens.
+
+### 18.2 The code
+
+1. Tab **Code**: in the file list, right-click `lambda_function.py` → **Rename** → `handler.py`. → The list shows `handler.py`.
+2. Open `handler.py`, select all, paste. → The first line starts with `"""The flight watcher`.
+3. **Deploy**. → "Successfully updated the function".
+4. Same tab, **Runtime settings** → **Edit** → **Handler**: `handler.lambda_handler` → **Save**. → The new handler is shown.
+
+### 18.3 The settings
+
+1. **Configuration** → **General configuration** → **Edit**. **Memory**: `128` MB. **Timeout**: `1` min `0` sec → **Save**. → Timeout shows 1 min.
+2. **Configuration** → **Environment variables** → **Edit** → **Add environment variable**. → An empty row.
+3. **Key** `TRIPS_URL`, **Value** `http://<elastic-ip>:8000` (the address of `asaf-issta-eip`, no slash at the end). → The row is filled in.
+4. **Add environment variable**. **Key** `WEBHOOK_KEY`. **Value**: type or paste the key you saved in block 13, with no space or line break → **Save**. → Two variables are listed.
+5. **Configuration** → **Asynchronous invocation** → **Edit** → **Retry attempts**: `0` → **Save**. → Retry attempts shows 0.
+
+The console shows the key to anyone in the shared account who may read the function. Change the key after the review (block 13: a new `WEBHOOK_KEY` secret, deploy, then this variable). Clear your clipboard if you pasted it (`printf '' | clip.exe`).
+
+### 18.4 Can Lambda reach data.gov.il?
+
+The watcher reads the feed **first** and posts second. Port 8000 is closed to Lambda now, so a post that fails proves the feed was read.
+
+1. Tab **Test** → **Create new event**, name `check`, event JSON `{}` → **Save**. → The event is saved.
+2. **Test**. Wait up to 30 seconds. → "Executing function: succeeded".
+3. Open **Details**. → The response is:
+
+```json
+{"status": "error", "message": "trips-service is not reachable"}
+```
+
+| Message | Meaning |
+|---|---|
+| `trips-service is not reachable` | **Pass**: the feed was read |
+| `the feed could not be reached`, `the feed answered status …` | Try again in an hour. Still failing: stop. The demo then uses the airline simulator, no schedule is made, and the spec must say so |
+| `TRIPS_URL is not set`, `WEBHOOK_KEY is not set` | Fix 18.3 |
+| "Task timed out" | Fix the timeout in 18.3 |
+
+### 18.5 Keep the logs short
+
+1. **CloudWatch** → **Log groups** → `/aws/lambda/asaf-issta-flight-watcher`. → The group exists.
+2. **Actions** → **Edit retention setting(s)** → **1 week** → **Save**. → Retention shows 1 week.
+
+**Verify (laptop).** Expected: `python3.12`, `handler.lambda_handler`, `60`, `128`. The query leaves out the variables, so no key is printed.
+
+```bash
+aws lambda get-function-configuration --function-name asaf-issta-flight-watcher --query '[Runtime,Handler,Timeout,MemorySize]' --output text
+```
+
+**Never** run that command without `--query`: it prints the key.
+
+**Undo:** **Lambda** → select the function → **Actions** → **Delete**. Then delete its log group in CloudWatch. After PR 15 is merged, a missing function makes every deploy fail.
+
+---
+
+## Block 19: open port 8000 and run the watcher end to end (PR 15)
+
+**Creates:** nothing; changes one inbound rule. **Cost:** cents (Bedrock, only if the feed has a disruption on a booked flight). **Needs:** PR 15 merged, its deploy green, the instance running. *(own)*
+
+> From here the internet can reach `trips-service`. What protects it: the webhook and internal keys, the offer tokens and `DEMO_KEY`. There is no HTTPS.
+
+**The first run handles everything already in the feed**: it can open cases, call Bedrock and email you.
+
+1. **Browser**, private window: `http://<elastic-ip>:8000/demo` → **Cancel** the password box. → "Password needed". Anything else: stop, do not open the port.
+2. **EC2** → **Security Groups** → `asaf-issta-sg` → **Inbound rules** → **Edit inbound rules**. → The rules are editable.
+3. On the `8000` row: **Delete**. **Add rule**: **Custom TCP**, `8000`, **Anywhere-IPv4** → **Save rules**. → The `8000` row shows `0.0.0.0/0`.
+4. **Lambda** → the function → tab **Code**. → `handler.py` has the line `logger.setLevel(logging.INFO)` (the deploy put it there).
+5. Tab **Test** → event `check` → **Test**. → The response has `"status": "ok"` and the counts.
+6. Tab **Monitor** → **View CloudWatch logs** → the newest stream. → A line `[INFO] ... flight-watcher: {'rows': ...`.
+
+| Response | Meaning |
+|---|---|
+| `trips-service is not reachable` | Instance stopped, wrong `TRIPS_URL`, or step 3 not saved |
+| `trips-service answered status 401` | `WEBHOOK_KEY` differs from the one on the instance |
+| `trips-service answered status 502` | Look at `sudo journalctl -u asaf-issta-trips` on the instance |
+
+**Undo:** **Edit inbound rules** → delete the `8000` row → **Add rule**: **Custom TCP**, `8000`, **My IP** → **Save rules**.
+
+---
+
+## Block 20: the schedule, off and on (PR 15)
+
+**Creates:** one EventBridge rule, `asaf-issta-every-15m`. **Cost:** about $0. **Needs:** block 19 passed. *(own)*
+
+While the rule is enabled and the instance runs, a **real** disruption on a booked flight creates cases, Bedrock calls and email by itself. With the instance stopped, each run logs one error and does nothing.
+
+### 20.1 Create it
+
+1. **Lambda** → the function → **Add trigger**. → The trigger form opens.
+2. Source **EventBridge (CloudWatch Events)** → **Create a new rule**. → The rule fields appear.
+3. **Rule name**: `asaf-issta-every-15m`. **Rule type**: **Schedule expression**: `rate(15 minutes)` → **Add**. → The trigger is shown on the function page.
+4. Wait 30 minutes. **Monitor** → **View CloudWatch logs**. → Two new runs, each with a `flight-watcher:` line.
+
+**Verify (laptop).** Expected: `ENABLED`, `rate(15 minutes)`.
+
+```bash
+aws events describe-rule --name asaf-issta-every-15m --query '[State,ScheduleExpression]' --output text
+```
+
+### 20.2 Switch it off
+
+1. **Amazon EventBridge** → **Rules** (event bus `default`) → select `asaf-issta-every-15m`. → The rule is selected.
+2. **Disable** → confirm. → State **Disabled**.
+3. Set port 8000 back to **My IP** (block 19, Undo). → The `8000` row shows your address with `/32`.
+
+Disabling does not stop jobs that are already in the queue.
+
+### 20.3 Switch it on again
+
+1. Start the instance. → **Running**, status check passed.
+2. Set port 8000 to **Anywhere-IPv4** (block 19, steps 2 and 3). → The row shows `0.0.0.0/0`.
+3. **EventBridge** → **Rules** → `asaf-issta-every-15m` → **Enable**. → State **Enabled**.
+
+**Undo:** disable it, then select it → **Delete**.
+
+---
+
+## Block 21: the watcher demo, a replay (PR 15)
+
+**Purpose:** show a cancellation arriving through the feed path without waiting for a real one. It runs the watcher's code **on the instance, not in Lambda**: say so in the demo. Show the scheduled runs in CloudWatch next to it. **Needs:** PR 15 deployed, the instance running. Port 8000 may stay at **My IP**. **Cost:** cents. *(own)*
+
+1. **Browser**: `http://<elastic-ip>:8000/demo`. Pick a flight that has no case yet, **not 9001**. Note its number and departure time. → For example a number and `2026-12-15 10:00`.
+2. **Instance**: go to the watcher folder. → No output.
+
+```bash
+cd /home/ubuntu/issta/lambdas/flight-watcher
+```
+
+3. Write the one-row feed file. Replace `NUMBER` and the date and time with the ones from step 1; `D` means it leaves Ben Gurion. → One line that names the file.
+
+```bash
+python3 make_replay.py NUMBER D "YYYY-MM-DD HH:MM" /tmp/replay.json
+```
+
+4. Send it. The key is read from the `.env` file into this one command: it is not printed, not kept in the shell, and the history holds only the text below, not the value. → `rows=1 skipped=0 flights=1 accepted=1 ...`
+
+```bash
+WEBHOOK_KEY="$(sed -n 's/^WEBHOOK_KEY=//p' /home/ubuntu/issta/services/trips-service/.env)" TRIPS_URL=http://127.0.0.1:8000 python3 handler.py --from-file /tmp/replay.json
+```
+
+5. **Browser**: refresh the demo page. → New cases for the flight, with offers within a minute or two.
+6. Check your inbox and the spam folder. → "Issta: update about your trip".
+
+| Output | Meaning |
+|---|---|
+| `ignored=1` | No booking on that flight, or the number or time is wrong |
+| `duplicate=1` | The flight was already cancelled: pick another |
+| `WEBHOOK_KEY is not set` | The `.env` file was not read: check the path |
+
+Do not run `cat` or `grep` on the `.env` file: it would print the keys.
 
 ---
 
