@@ -124,6 +124,23 @@ CREATE TABLE IF NOT EXISTS notification (
     sent_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Step 14.2: what happened to the email of a notification (notification itself stays append-only). No row yet
+-- means not handled. The notifications that exist when the table is FIRST created are marked SKIPPED, so turning
+-- email on never sends old ones. The IF makes that happen once: later runs of this file change nothing.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = current_schema() AND tablename = 'email_delivery') THEN
+        CREATE TABLE email_delivery (
+            notification_id bigint      PRIMARY KEY REFERENCES notification (id),
+            status          text        NOT NULL
+                            CHECK (status IN ('SKIPPED', 'SENDING', 'SENT', 'RETRY', 'FAILED')),
+            attempts        integer     NOT NULL DEFAULT 0,
+            updated_at      timestamptz NOT NULL DEFAULT now()
+        );
+        INSERT INTO email_delivery (notification_id, status) SELECT id, 'SKIPPED' FROM notification;
+    END IF;
+END $$;
+
 -- Step 17.1: the hotel stay of a booking (invented data). A booking has 0 or 1 stay (0 = flight only).
 -- Free cancellation lasts until free_cancel_until; a non-refundable stay has a date long past. After that
 -- date, dropped nights cost one night (the first), however many they are.

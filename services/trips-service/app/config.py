@@ -31,11 +31,25 @@ class Settings(BaseSettings):
     timer_interval_seconds: int = Field(300, ge=0)  # how often the timers run; 0 switches them off
     # The password of the demo page outside local, never printed. Without it the demo page does not exist there.
     demo_key: SecretStr | None = Field(None, min_length=16)
+    # "store": notifications are only saved. "ses": they are also emailed, to ses_verified_to only (AWS only).
+    email_mode: Literal["store", "ses"] = "store"
+    email_interval_seconds: int = Field(10, ge=0)  # how often new notifications are handled; 0 switches it off
 
     @field_validator("demo_key", mode="before")
     @classmethod
     def empty_demo_key_means_not_set(cls, value):
         return None if value == "" else value
+
+    @field_validator("email_mode")
+    @classmethod
+    def ses_needs_aws_and_an_address(cls, value: str, info: ValidationInfo) -> str:
+        # A local run must never send mail, and without an address there is nobody to send to.
+        if value == "ses":
+            if info.data.get("app_env") != "aws":
+                raise ValueError("ses is allowed only with APP_ENV=aws")
+            if not (info.data.get("ses_verified_to") or "").strip():
+                raise ValueError("ses needs SES_VERIFIED_TO")
+        return value
 
     @field_validator("sqs_endpoint_url")
     @classmethod
