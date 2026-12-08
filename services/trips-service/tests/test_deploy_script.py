@@ -7,6 +7,7 @@ The fake sudo never runs the command it is given.
 import os
 import shutil
 import subprocess
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,11 @@ VALUES = {
 }
 # What a real failing command might print. None of it may reach the output of the deploy.
 NOISE = "AccessDenied arn:aws:iam::123456789012:role/x someone@example.com 203.0.113.7"
+
+WATCHER_CODE = "def lambda_handler(event, context):\n    return {}\n"
+# What update-function-code really answers with: the environment variables (the key) and the ARN (the account ID).
+LAMBDA_KEY = "fake-lambda-webhook-key-999"
+LAMBDA_ARN = "arn:aws:lambda:us-east-1:999999999999:function:asaf-issta-flight-watcher"
 
 # $FAIL_ON: a fake fails when its command line matches this pattern.
 FAKE = """#!/bin/bash
@@ -48,6 +54,9 @@ class Machine:
         shutil.copytree(DEPLOY, self.app / "deploy")
         for service in SERVICES:
             (self.app / "services" / service).mkdir(parents=True)
+        watcher = self.app / "lambdas" / "flight-watcher"
+        watcher.mkdir(parents=True)
+        (watcher / "handler.py").write_text(WATCHER_CODE)
         for name in ("sudo", "aws", "docker", "curl", "unzip", "cloud-init"):
             self.fake(self.bin / name)
         self.fake(self.home / ".local" / "bin" / "uv", 'if [ "$1" = --version ]; then echo "uv 0.13.6"; fi\n')
@@ -180,3 +189,63 @@ def test_the_scripts_never_trace_and_pass_no_secret_as_an_argument():
     for name in ("deploy.sh", "write_env.sh", "wait_for_health.sh"):
         code = "\n".join(l for l in (DEPLOY / name).read_text().splitlines() if not l.lstrip().startswith("#"))
         assert "set -x" not in code and "xtrace" not in code and "bash -x" not in code, name
+
+
+def answering_lambda(machine, exit_code: int):
+    """The fake aws prints the key and the ARN on BOTH streams for a lambda call, then ends with exit_code."""
+    text = f"Environment WEBHOOK_KEY={LAMBDA_KEY} FunctionArn={LAMBDA_ARN}"
+    machine.fake(
+        machine.bin / "aws",
+        f'if [ "$1" = lambda ]; then echo "{text}"; echo "{text}" >&2; exit {exit_code}; fi\n',
+    )
+
+
+def nothing_from_the_lambda(text: str):
+    assert LAMBDA_KEY not in text
+    assert "arn:aws" not in text
+    assert "999999999999" not in text
+
+
+def test_the_watcher_is_updated_after_the_health_checks_and_the_seed(machine):
+    answering_lambda(machine, 0)
+    result = machine.deploy()
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = machine.called()
+
+    def first(text):
+        return next(i for i, line in enumerate(calls) if text in line)
+
+    update = first("aws lambda update-function-code")
+    assert update > first("systemctl start asaf-issta-seed.service") > first("http://127.0.0.1:8002/health")
+    assert "--region us-east-1 --function-name asaf-issta-flight-watcher --zip-file fileb://" in calls[update]
+    # The zip that was sent holds the handler of this commit, at its root, and nothing else.
+    with zipfile.ZipFile(calls[update].split("fileb://")[1]) as sent:
+        assert sent.namelist() == ["handler.py"]
+        assert sent.read("handler.py").decode() == WATCHER_CODE
+
+
+@pytest.mark.parametrize("exit_code", [0, 254])  # 254: what the AWS CLI returns for an error of the service
+def test_the_answer_of_the_update_is_kept_nowhere(machine, exit_code):
+    answering_lambda(machine, exit_code)
+    result = machine.deploy()
+    assert (result.returncode == 0) == (exit_code == 0)
+    nothing_from_the_lambda(result.stdout + result.stderr)
+    nothing_from_the_lambda(machine.log.read_text())
+    no_secrets(result.stdout + result.stderr)
+
+
+def test_a_failed_update_fails_the_deploy_and_says_how_to_see_why(machine):
+    answering_lambda(machine, 254)  # a missing function ends like this too
+    result = machine.deploy()
+    output = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "deploy: the flight watcher was not updated" in output
+    assert "run on the instance: aws lambda update-function-code" in output
+    assert "--query LastModified" in output  # running it by hand must not print the variables either
+    assert "deploy: FAILED at step: flight watcher" in output
+    assert "deploy: done" not in output
+
+
+def test_the_watcher_is_not_touched_when_the_seed_fails(machine):
+    assert machine.deploy(fail_on="systemctl start asaf-issta-seed").returncode != 0
+    assert not any("lambda" in line for line in machine.called())

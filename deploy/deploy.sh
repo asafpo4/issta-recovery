@@ -134,4 +134,17 @@ done
 say "seed"
 sudo -n systemctl start asaf-issta-seed.service
 
+say "flight watcher"
+# The Lambda gets the handler.py of this commit. The function is made by hand (infra/README.md, block 18).
+zip="$HOME/issta-watcher.zip"    # kept, so the command below can be run again by hand
+python3 -I -m zipfile -c "$zip" "$APP/lambdas/flight-watcher/handler.py"
+update=(aws lambda update-function-code --region us-east-1 --function-name asaf-issta-flight-watcher
+  --zip-file "fileb://$zip")
+# BOTH streams are thrown away, not even logged: the answer holds the variables (WEBHOOK_KEY) and an error
+# holds the function's ARN, with the account ID. --query keeps the variables out when it is run by hand.
+if ! "${update[@]}" >/dev/null 2>&1; then
+  echo "deploy: the flight watcher was not updated, and the reason is in no log. To see it, run on the instance: ${update[*]} --query LastModified --output text" >&3
+  exit 1
+fi
+
 say "done"

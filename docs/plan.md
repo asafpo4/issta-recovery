@@ -81,7 +81,7 @@ So PR 14 includes one manual test on real SQS: send a job that always fails, and
 | `services/trips-service/` | FastAPI, Jinja2 pages (offer, demo), owns bookings and cases |
 | `services/suppliers-sim/` | FastAPI, seat blocks, holds, hotels, the airline webhook sender |
 | `services/agent-service/` | FastAPI, legal rules, candidates, allocation, saga |
-| `lambdas/flight-watcher/` | Standard library + boto3 only; runs locally as a script in M2 |
+| `lambdas/flight-watcher/` | Standard library only; runs locally as a script in M2. `make_replay.py` writes the demo's one-row feed file (not part of the Lambda) |
 | `docker-compose.yml` | Local only: Postgres + moto server |
 | `scripts/dev.sh` | Local: `start [--seed]` (Postgres, moto, sync, the 3 services on 127.0.0.1, health waits) and `stop [--db]`. The services create their schemas at startup; the seed is optional |
 | `deploy/` | systemd units and `deploy.sh` (M3) |
@@ -190,7 +190,7 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 | 12 | `infra/README.md` runbook + resources (table below); each block has a verify command and the expected result | Manual, per block | 0.5 / 3 |
 | 13 | CD: `deploy.yaml` + `deploy/deploy.sh` + 3 systemd units; the full clean-instance pipeline (see "What moved") | Health check ends the job; first run on the clean t3.medium, then re-run | 2 / 3 |
 | 14 | SES email (`EMAIL_MODE=ses`, only your verified address): one sender thread in `trips-service` (`app/email.py`) with an `email_delivery` table, never sent twice, old notifications skipped; the queues already exist (PR 13). Demo and DLQ steps: `infra/README.md`, blocks 15 and 16 | Fake SES client: retries, timeouts, other travelers, store mode; one manual DLQ test on real SQS | 1 / 1.5 |
-| 15 | Lambda deploy (zip + `update-function-code` via the t3.medium) + EventBridge schedule. The Lambda does not seed; the fixture stays as the weekly table | Watcher tests from PR 8 unchanged | 1 / 2 |
+| 15 | Lambda deploy (the last step of `deploy.sh`: zip + `update-function-code` from the t3.medium, its answer discarded) + an EventBridge rule every 15 minutes. The function and rule are made by hand (`infra/README.md`, blocks 17 to 20); port 8000 is open to the world only while the rule is on; the demo replays one cancelled row (block 21). The Lambda does not seed; the fixture stays as the weekly table | Watcher tests from PR 8 unchanged; the INFO log line; the deploy step with a fake `aws`; `make_replay.py` | 1 / 2 |
 | 16 | RAGFlow: new dataset with the law text, `.env` points at its private address | Fake RAGFlow tests unchanged; one manual explain | 0.5 / 1.5 |
 | 17 | Hotel: extra nights abroad, penalty from the policy; cost checks (2,000 NIS, before-trip formula); 18:00 rule | Table-driven cost checks; hotel calls mocked | 2 / 3 |
 | 18 | 20 eval scenarios scored in Langfuse; CD smoke test sends a `CNL` | Smoke test in `deploy.yaml` | 1 / 2 |
@@ -209,8 +209,8 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 | Elastic IP `asaf-issta-eip` | Console (CD tutorial, "Give the instance a fixed address") | ~$0.12/day, also while stopped |
 | SQS `asaf-issta-jobs` + `asaf-issta-jobs-dlq` (created in PR 13) | Console (`infra/README.md`, block 12) | ~$0 |
 | SES identity: your address | AWS CLI | $0 |
-| Lambda `asaf-issta-flight-watcher` + role `asaf-issta-lambda-role` (logs only); its secret set once as an env variable | AWS CLI | cents |
-| EventBridge schedule `asaf-issta-every-15m` | AWS CLI | ~$0 |
+| Lambda `asaf-issta-flight-watcher` + role `asaf-issta-lambda-role` (logs only); its secret set once as an env variable | Console (`infra/README.md`, blocks 17 and 18) | cents |
+| EventBridge rule `asaf-issta-every-15m` (disabled when not needed) | Console (`infra/README.md`, block 20) | ~$0 |
 | RAGFlow: one new dataset, nothing else touched | RAGFlow web UI | $0 |
 
 **Expected AWS cost, 09-12 to 15-12** (7 days; t3.medium on ~30h, RAGFlow t3.xlarge on ~10h at ~$0.17/h): Elastic IP ~$0.85, t3.medium disk ~$0.55, t3.medium ~$1.25, RAGFlow ~$1.70, Bedrock (M2 + M3), SQS, SES, Lambda: cents. **Total about $5.** The RAGFlow disk is already billed today, so it adds nothing new.
@@ -231,7 +231,7 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 | `docs/plan.md` committed | (new) | M1, PR 1 |
 | Runbook, IAM roles, Elastic IP, all AWS resources | Stage 1 | M3, PR 12 |
 | CD to EC2 and the Lambda | Stage 1 | M3, PRs 13 and 15 |
-| Clean-instance pipeline: clone, install uv, Docker, AWS CLI, `unzip`, `zip` (only if missing); write `.env` files from secrets; copy and enable the units; Postgres with `--restart unless-stopped`; health check | Stage 1 | M3, PR 13 |
+| Clean-instance pipeline: clone, install uv, Docker, AWS CLI, `unzip` (only if missing); write `.env` files from secrets; copy and enable the units; Postgres with `--restart unless-stopped`; health check | Stage 1 | M3, PR 13 |
 | Units with `After=docker.service`, `Restart=on-failure`, `RestartSec=5`; boot-safe health check | Stage 1 | M3, PR 13 |
 | Real SQS queues + DLQ | Stage 1 / early | M3, PR 13 (created by hand) |
 | SES | Stage 1 / early | M3, PR 14 |
