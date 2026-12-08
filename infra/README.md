@@ -1302,3 +1302,4 @@ Filled in on 08-12-2026, from the Lambda console tests. No addresses, IDs or key
 |---|---|---|---|
 | Block 18.4: data.gov.il from Lambda | pass | 08-12-2026 | The test answered "trips-service is not reachable": the feed was read first, then the post failed as expected while port 8000 was closed |
 | Block 19: the watcher end to end | pass | 08-12-2026 | The run reached trips-service: 150 rows, no disruption |
+| Block 20: the schedule | pass | 08-12-2026 | Two scheduled runs, 15 minutes apart |

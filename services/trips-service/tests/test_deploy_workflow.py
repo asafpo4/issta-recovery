@@ -10,7 +10,7 @@ import pytest
 
 WORKFLOW = Path(__file__).resolve().parents[3] / ".github" / "workflows" / "deploy.yaml"
 
-# The ten secrets of the runbook (infra/README.md, block 13): nine for write_env.sh, one for the SSH step.
+# The thirteen secrets of the runbook (infra/README.md, blocks 13 and 23): twelve for write_env.sh, one for SSH.
 SECRETS = {
     "EC2_HOST",
     "EC2_SSH_KEY",
@@ -22,6 +22,9 @@ SECRETS = {
     "LANGFUSE_PUBLIC_KEY",
     "LANGFUSE_SECRET_KEY",
     "LANGFUSE_HOST",
+    "RAGFLOW_URL",
+    "RAGFLOW_API_KEY",
+    "RAGFLOW_DATASET_ID",
 }
 
 
@@ -75,7 +78,7 @@ def test_no_third_party_action_runs(text):
 # ---------- secrets ----------
 
 
-def test_only_the_ten_expected_secrets_are_read(text):
+def test_only_the_thirteen_expected_secrets_are_read(text):
     assert set(re.findall(r"secrets\.(\w+)", text)) == SECRETS
 
 
@@ -161,3 +164,10 @@ def test_the_key_and_the_script_are_removed_at_the_end(text):
 
 def test_the_job_has_a_time_limit(text):
     assert re.search(r"^\s+timeout-minutes: \d+$", text, re.MULTILINE)
+
+
+def test_every_secret_of_write_env_is_sent_to_the_instance(text):
+    # Reading a secret into the step is not enough: its name must also be in the loop that writes the remote script.
+    loop = re.search(r"for name in (.*?); do", text, re.DOTALL)
+    assert loop
+    assert set(loop.group(1).replace("\\\n", " ").split()) == SECRETS - {"EC2_SSH_KEY"}

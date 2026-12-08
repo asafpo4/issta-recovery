@@ -15,7 +15,8 @@ UV="$HOME/.local/bin/uv"
 SERVICES=(suppliers-sim trips-service agent-service)
 UNITS=(asaf-issta-suppliers.service asaf-issta-trips.service asaf-issta-agent.service)
 SECRETS=(EC2_HOST POSTGRES_PASSWORD WEBHOOK_KEY INTERNAL_KEY DEMO_KEY SES_VERIFIED_TO
-  LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY LANGFUSE_HOST)
+  LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY LANGFUSE_HOST
+  RAGFLOW_URL RAGFLOW_API_KEY RAGFLOW_DATASET_ID)
 
 # Keep the secrets as variables of this script only: the installers and tools below do not inherit them.
 # shellcheck disable=SC2163

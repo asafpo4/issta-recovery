@@ -3,6 +3,8 @@
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from app.config import Settings
 
 SCRIPT = Path(__file__).resolve().parents[3] / "deploy" / "write_env.sh"
@@ -48,3 +50,29 @@ def test_the_written_file_loads(tmp_path, monkeypatch):
 def test_empty_optional_values_are_accepted(tmp_path, monkeypatch):
     s = load(tmp_path, monkeypatch, {k: v for k, v in VALUES.items() if k not in OPTIONAL})
     assert not s.langfuse_enabled
+
+
+# ---------- RAGFlow (PR 16) ----------
+
+RAGFLOW = {
+    "RAGFLOW_URL": "http://10.20.30.40:9380",
+    "RAGFLOW_API_KEY": "ragflow-Test_key.0123456789",
+    "RAGFLOW_DATASET_ID": "0123456789abcdef0123456789abcdef",
+}
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://10.20.30.40:9380", "http://172.31.5.7:9380/", "http://172.16.0.1:80", "http://192.168.1.2:9380"],
+)
+def test_all_three_ragflow_values_load(tmp_path, monkeypatch, url):
+    s = load(tmp_path, monkeypatch, {**VALUES, **RAGFLOW, "RAGFLOW_URL": url})
+    assert s.ragflow_url == url
+    assert s.ragflow_api_key.get_secret_value() == RAGFLOW["RAGFLOW_API_KEY"]
+    assert s.ragflow_dataset_id == RAGFLOW["RAGFLOW_DATASET_ID"]
+
+
+def test_empty_ragflow_values_mean_off(tmp_path, monkeypatch):
+    # GitHub passes an unset secret as an empty value.
+    s = load(tmp_path, monkeypatch, {**VALUES, **dict.fromkeys(RAGFLOW, "")})
+    assert s.ragflow_url is None and s.ragflow_api_key is None and s.ragflow_dataset_id is None

@@ -11,6 +11,10 @@ umask 077         # every file made here is readable by its owner only, from the
 target=${1:?usage: write_env.sh <app dir> | --check}
 
 KEY='^[A-Za-z0-9_-]{16,}$'   # openssl rand -hex 32 fits
+# RAGFlow is reached over plain http with its key in a header, so only a PRIVATE address is accepted
+# (10.x, 172.16-31.x, 192.168.x), with a port and no path.
+OCTET='(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
+PRIVATE="(10\.$OCTET|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.$OCTET\.$OCTET"
 bad=0
 
 # check <name> <pattern> [optional]: the pattern also keeps out spaces, quotes, #, $ and new lines,
@@ -36,15 +40,25 @@ check SES_VERIFIED_TO '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$' optional
 check LANGFUSE_PUBLIC_KEY '^[A-Za-z0-9._-]+$' optional
 check LANGFUSE_SECRET_KEY '^[A-Za-z0-9._-]+$' optional
 check LANGFUSE_HOST '^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$' optional
+check RAGFLOW_URL "^http://$PRIVATE:[1-9][0-9]{0,3}/?$" optional
+check RAGFLOW_API_KEY '^[A-Za-z0-9._-]+$' optional
+check RAGFLOW_DATASET_ID '^[A-Za-z0-9_-]+$' optional
 
-set_count=0
-for name in LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY LANGFUSE_HOST; do
-  if [ -n "${!name-}" ]; then set_count=$((set_count + 1)); fi
-done
-if [ "$set_count" != 0 ] && [ "$set_count" != 3 ]; then
-  echo "write_env: set all three LANGFUSE_ values, or none of them" >&2
-  bad=1
-fi
+# all_or_none <prefix> <name> <name> <name>: a partial set would stop the service when it starts.
+all_or_none() {
+  local prefix=$1 name set_count=0
+  shift
+  for name in "$@"; do
+    if [ -n "${!name-}" ]; then set_count=$((set_count + 1)); fi
+  done
+  if [ "$set_count" != 0 ] && [ "$set_count" != "$#" ]; then
+    echo "write_env: set all three ${prefix}_ values, or none of them" >&2
+    bad=1
+  fi
+}
+
+all_or_none LANGFUSE LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY LANGFUSE_HOST
+all_or_none RAGFLOW RAGFLOW_URL RAGFLOW_API_KEY RAGFLOW_DATASET_ID
 
 [ "$bad" = 0 ] || exit 1
 [ "$target" != --check ] || exit 0
@@ -93,7 +107,7 @@ write_file "$target/services/suppliers-sim/.env" \
   "TRIPS_WEBHOOK_URL=http://127.0.0.1:8000/webhooks/airline" \
   "WEBHOOK_KEY=$WEBHOOK_KEY"
 
-# RAGFlow is left out until PR 16: every case then gets the fixed template.
+# With the three RAGFLOW_ values empty, every case gets the fixed template.
 write_file "$target/services/agent-service/.env" \
   "APP_ENV=aws" \
   "SQS_ENDPOINT_URL=" \
@@ -103,6 +117,9 @@ write_file "$target/services/agent-service/.env" \
   "TRIPS_URL=http://127.0.0.1:8000" \
   "INTERNAL_KEY=$INTERNAL_KEY" \
   "LLM_MODE=bedrock" \
+  "RAGFLOW_URL=${RAGFLOW_URL-}" \
+  "RAGFLOW_API_KEY=${RAGFLOW_API_KEY-}" \
+  "RAGFLOW_DATASET_ID=${RAGFLOW_DATASET_ID-}" \
   "LANGFUSE_PUBLIC_KEY=${LANGFUSE_PUBLIC_KEY-}" \
   "LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_KEY-}" \
   "LANGFUSE_HOST=${LANGFUSE_HOST-}"
