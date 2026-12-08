@@ -1,4 +1,5 @@
-"""PR 14: the email settings, the email_delivery table, the one-time skip (14.2) and the sender (14.3)."""
+"""PR 14: the email settings, the email_delivery table, the one-time skip (14.2), the sender (14.3) and
+its thread in main.py (14.4)."""
 
 import logging
 import uuid
@@ -6,6 +7,7 @@ import uuid
 import psycopg
 import pytest
 from botocore.awsrequest import AWSResponse
+from fastapi.testclient import TestClient
 from botocore.exceptions import (
     ClientError,
     ConnectionClosedError,
@@ -19,8 +21,9 @@ from psycopg import sql
 from psycopg.pq import TransactionStatus
 
 from app import email
+from app import main as main_module
 from app.config import Settings, get_settings
-from app.db import init_schema
+from app.db import connect, init_schema
 from tests.helpers import add_case, new_connection
 
 ADDRESS = "traveler@example.com"
@@ -475,3 +478,143 @@ def test_the_real_client_makes_one_attempt_only(db, fake_aws_keys, outcome):
     assert len(attempts) == 1
     assert client.meta.config.retries["total_max_attempts"] == 1
     assert state(db, new) == (("RETRY", 1) if outcome == "http 500" else ("FAILED", 1))
+
+
+# ---------------------------------------------------------------- the thread in main.py (14.4)
+
+
+class FakeThread:
+    """Stands for TimerThread: records what main.py builds and runs nothing."""
+
+    def __init__(self, run, interval):
+        self.job, self.interval, self.name = run, interval, "timers"
+        self.events = []
+
+    def start(self):
+        self.events.append("start")
+
+    def stop(self):
+        self.events.append("stop")
+
+
+@pytest.fixture
+def startup(monkeypatch, db, test_schema):
+    """The app's real startup on the test schema. Returns the threads it made and the SES clients it built."""
+    threads, clients = [], []
+
+    def thread(run, interval):
+        threads.append(FakeThread(run, interval))
+        return threads[-1]
+
+    def client(settings):
+        clients.append(object())
+        return clients[-1]
+
+    monkeypatch.setattr(main_module, "connect", lambda: connect(test_schema))
+    # The real one creates the "trips" schema; the test schema already has its tables.
+    monkeypatch.setattr(main_module, "init_schema", lambda conn: None)
+    monkeypatch.setattr(main_module, "TimerThread", thread)
+    monkeypatch.setattr(email, "make_ses_client", client)
+    return threads, clients
+
+
+def run_startup():
+    with TestClient(main_module.app):
+        pass
+
+
+def use_settings(monkeypatch, **changes):
+    settings = get_settings().model_copy(update=changes)
+    monkeypatch.setattr(main_module, "get_settings", lambda: settings)
+    return settings
+
+
+def test_interval_0_starts_no_email_thread(monkeypatch, startup):
+    threads, clients = startup
+    use_settings(monkeypatch, email_mode="ses", ses_verified_to=ADDRESS, email_interval_seconds=0)
+
+    run_startup()
+
+    assert threads == []
+    assert clients == []
+
+
+def test_store_mode_builds_no_ses_client(monkeypatch, startup):
+    threads, clients = startup
+    use_settings(monkeypatch, email_interval_seconds=10)
+
+    run_startup()
+
+    assert clients == []
+    assert [(t.name, t.interval, t.events) for t in threads] == [("email", 10, ["start", "stop"])]
+
+
+def test_ses_mode_builds_one_client_for_all_passes(monkeypatch, startup):
+    threads, clients = startup
+    use_settings(monkeypatch, email_mode="ses", ses_verified_to=ADDRESS, email_interval_seconds=10)
+    passed = []
+    monkeypatch.setattr(email, "deliver_pending", lambda conn, client, settings: passed.append((conn, client)))
+
+    with TestClient(main_module.app):
+        threads[0].job()
+        threads[0].job()
+
+    assert len(clients) == 1
+    assert [client for _, client in passed] == [clients[0], clients[0]]
+    first, second = (conn for conn, _ in passed)
+    assert first is not second  # each pass opens its own connection
+    assert first.closed and second.closed
+
+
+def test_the_timers_thread_is_built_as_before(monkeypatch, startup):
+    threads, _ = startup
+    use_settings(monkeypatch, timer_interval_seconds=300, email_interval_seconds=0)
+
+    run_startup()
+
+    assert [(t.job, t.interval, t.name, t.events) for t in threads] == [
+        (main_module.run_timers_once, 300, "timers", ["start", "stop"])
+    ]
+
+
+def test_startup_reports_unfinished_rows_also_with_interval_0(monkeypatch, startup, db, caplog):
+    new = add_notification(db)
+    db.execute("INSERT INTO email_delivery (notification_id, status) VALUES (%s, 'SENDING')", (new,))
+    db.commit()
+
+    with caplog.at_level(logging.WARNING, logger="app.email"):
+        run_startup()
+
+    assert [r.getMessage() for r in caplog.records if r.name == "app.email"] == [
+        "1 email(s) were left in SENDING and are not sent again"
+    ]
+
+
+@pytest.mark.parametrize("client, expected", [(None, ("SKIPPED", 0)), (FakeSes(), ("SENT", 1))])
+def test_one_real_pass_handles_a_waiting_notification_and_commits(
+    monkeypatch, db, database_url, test_schema, client, expected
+):
+    new = add_notification(db)
+    monkeypatch.setattr(main_module, "connect", lambda: connect(test_schema))
+    if client:
+        use_settings(monkeypatch, email_mode="ses", ses_verified_to=ADDRESS)
+
+    main_module.run_email_once(client)
+
+    with new_connection(database_url, test_schema) as other:
+        row = other.execute(
+            "SELECT status, attempts FROM email_delivery WHERE notification_id = %s", (new,)
+        ).fetchone()
+    assert row == expected
+
+
+def test_a_failed_pass_is_logged_as_email_and_does_not_raise(monkeypatch, caplog):
+    def broken():
+        raise psycopg.OperationalError(f"no database for {ADDRESS}")
+
+    monkeypatch.setattr(main_module, "connect", broken)
+
+    with caplog.at_level(logging.ERROR):
+        main_module.run_email_once(None)
+
+    assert [r.getMessage() for r in caplog.records] == ["email pass failed: OperationalError"]
