@@ -1,0 +1,17 @@
+# Issta suppliers-sim (this machine only). Installed by deploy/deploy.sh into /etc/systemd/system/.
+[Unit]
+Description=Issta suppliers-sim (this machine only)
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+User=ubuntu
+# The service reads its .env from this folder by itself.
+WorkingDirectory=/home/ubuntu/issta/services/suppliers-sim
+ExecStart=/home/ubuntu/issta/services/suppliers-sim/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001
+# At boot Postgres may not be ready yet: the service then fails and is started again.
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

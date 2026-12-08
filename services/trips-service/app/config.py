@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     agent_url: str  # required: no default. Where agent-service runs (it runs the traveler's choice)
 
     timer_interval_seconds: int = Field(300, ge=0)  # how often the timers run; 0 switches them off
+    # The password of the demo page outside local, never printed. Without it the demo page does not exist there.
+    demo_key: SecretStr | None = Field(None, min_length=16)
+
+    @field_validator("demo_key", mode="before")
+    @classmethod
+    def empty_demo_key_means_not_set(cls, value):
+        return None if value == "" else value
 
     @field_validator("sqs_endpoint_url")
     @classmethod

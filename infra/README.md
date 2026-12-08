@@ -690,6 +690,118 @@ Both instances must be started again within **15 days** of a stop.
 
 ---
 
+## Block 12: the two SQS queues (PR 13, before the first deploy)
+
+**Creates:** two standard SQS queues. **Cost:** about $0 (a few requests a day). *(own)*
+
+Run this in the next work session, before the first deploy (step 13.5). The queues do not need the instance to be running.
+
+The code never creates these queues on AWS: it only looks them up by name. The dead-letter queue is set up here, by hand, and the code never changes it.
+
+**Console** *(own)*
+
+1. Search **Simple Queue Service** (SQS) and open it. Check that the region is **N. Virginia**.
+2. Button **Create queue**.
+3. **Type**: **Standard**. **Name**: `asaf-issta-jobs-dlq`.
+4. **Message retention period**: `14` days. Leave the other settings as they are.
+5. Button **Create queue**.
+6. Button **Create queue** again. **Type**: **Standard**. **Name**: `asaf-issta-jobs`.
+7. Section **Dead-letter queue**: **Enabled**. **Choose queue**: `asaf-issta-jobs-dlq`. **Maximum receives**: `3`.
+8. Leave the other settings as they are. Button **Create queue**.
+
+The visibility timeout is not set here: each receive asks for its own (150 seconds, see `services/agent-service/app/queue.py`).
+
+**Verify (laptop).** Expected: one line for each queue. The URL is thrown away, because it holds the account ID.
+
+```bash
+for Q in asaf-issta-jobs asaf-issta-jobs-dlq; do aws sqs get-queue-url --queue-name "$Q" >/dev/null && echo "$Q exists"; done
+```
+
+Next, the redrive policy of the jobs queue. Expected: `3 asaf-issta-jobs-dlq`. The script prints only the count and the queue name, never the ARN (it holds the account ID).
+
+```bash
+aws sqs get-queue-attributes --queue-url "$(aws sqs get-queue-url --queue-name asaf-issta-jobs --query QueueUrl --output text)" --attribute-names RedrivePolicy --query Attributes.RedrivePolicy --output text | python3 -c 'import json,sys; p=json.load(sys.stdin); print(p["maxReceiveCount"], p["deadLetterTargetArn"].rsplit(":", 1)[-1])'
+```
+
+Last, the retention of the dead-letter queue. Expected: `1209600` (14 days in seconds).
+
+```bash
+aws sqs get-queue-attributes --queue-url "$(aws sqs get-queue-url --queue-name asaf-issta-jobs-dlq --query QueueUrl --output text)" --attribute-names MessageRetentionPeriod --query Attributes.MessageRetentionPeriod --output text
+```
+
+**Undo:** delete the jobs queue first, because it points at the dead-letter queue. **Console** → **Queues** → select `asaf-issta-jobs` → **Delete** → type `delete` → **Delete**. Then select `asaf-issta-jobs-dlq` → **Delete** → type `delete` → **Delete**. A deleted name can be used again only after about 60 seconds.
+
+---
+
+## Block 13: the GitHub secrets (PR 13, before the first deploy)
+
+**Creates:** nothing in AWS. GitHub keeps the values in the repository settings. **Cost:** $0. *(own)*
+
+The repository and its Actions logs are **public**. A value goes only into GitHub's secret box, or from your clipboard into it. Never write a value into a file, a commit, a chat or a terminal command.
+
+Names must match **exactly**: `deploy/write_env.sh` and `deploy/deploy.sh` read them by these names.
+
+**Where:** GitHub → the repository → **Settings** → **Secrets and variables** → **Actions** → button **New repository secret** → **Name**, **Secret**, button **Add secret**.
+
+### The secrets that `write_env.sh` reads
+
+| Name | What the value is | Where you get it |
+|---|---|---|
+| `EC2_HOST` | The Elastic IP of `asaf-issta-app`. The address only, no port | Block 5: EC2 → **Elastic IPs** → the address of `asaf-issta-eip` |
+| `POSTGRES_PASSWORD` | A random key (see below) | Generate it |
+| `WEBHOOK_KEY` | A random key (see below) | Generate it. The Lambda (PR 15) needs the same value |
+| `INTERNAL_KEY` | A random key (see below) | Generate it |
+| `DEMO_KEY` | A random key (see below) | Generate it. **Save it privately too** (see below) |
+| `SES_VERIFIED_TO` | Your verified SES address | The address of blocks 3 and 10 |
+| `LANGFUSE_PUBLIC_KEY` | The public key of your Langfuse project | Langfuse, your project → **Settings** → **API Keys** → **Create new API keys** → copy the public key |
+| `LANGFUSE_SECRET_KEY` | The secret key of the same pair | The same screen. Langfuse shows it only once: copy it then |
+| `LANGFUSE_HOST` | The Langfuse address, `https://us.cloud.langfuse.com` for the US cloud | The same screen. It must start with `https://` and have no path |
+
+Notes:
+- The three Langfuse values are optional for the scripts, but **set all three or none**. A partial set stops the deploy.
+- `SES_VERIFIED_TO` is optional too. Set it now, so the seeded bookings get your real address (decision 4 in the plan).
+- A value with a line break at its end is refused by `write_env.sh` (it names the secret, never the value). Delete any line break in the box before you save.
+
+### The secret that only the workflow reads (step 13.5)
+
+| Name | What the value is | Where you get it |
+|---|---|---|
+| `EC2_SSH_KEY` | The **whole** key file `asaf-issta-key.pem`, with its `-----BEGIN` and `-----END` lines | Laptop: `clip.exe < ~/.ssh/asaf-issta-key.pem` copies it to the Windows clipboard. Paste it, then clear the clipboard (see below) |
+
+### Generate a random key and copy it to the clipboard
+
+Each key is a **different** value. Run this once for each of `POSTGRES_PASSWORD`, `WEBHOOK_KEY`, `INTERNAL_KEY` and `DEMO_KEY`.
+
+**Laptop.** Expected: nothing is printed. The key is only in the Windows clipboard.
+
+```bash
+printf '%s' "$(openssl rand -hex 32)" | clip.exe
+```
+
+What it does: `openssl rand -hex 32` makes 64 hex characters and a line break. `$(...)` removes the trailing line break, and `printf '%s'` adds none. `clip.exe` copies the rest to the Windows clipboard.
+
+Then: click the box **Secret** in GitHub, press **Ctrl+V**, check that the cursor is not on a new line, and click **Add secret**.
+
+I have not tested whether `clip.exe` adds a line break by itself. If the pasted value ends with one, `write_env.sh` will refuse it: delete it in the box.
+
+**Clear the clipboard** after the paste (nothing is printed):
+
+```bash
+printf '' | clip.exe
+```
+
+### Save the demo key privately
+
+GitHub **cannot show a secret again** after you save it. Before you paste `DEMO_KEY`, save its value in your password manager (or another private place outside this repository).
+
+- Do the same for `WEBHOOK_KEY`: the Lambda in PR 15 needs the same value.
+- Never save a key in the repository folder, in a chat, or in a commit.
+- The demo login is: **any** user name, and the password is `DEMO_KEY` (Basic auth, see `services/trips-service/app/demo.py`).
+- If you lose a key: make a new one, save it as the secret (it replaces the old value), and run the deploy again.
+- `POSTGRES_PASSWORD` is used only when the database is first created. Do not change it later without a plan: the existing database keeps the old password.
+
+---
+
 ## Results (PR 11)
 
 Fill in "pass" or "fail" and a short note. No addresses, IDs or keys.
@@ -702,3 +814,14 @@ Fill in "pass" or "fail" and a short note. No addresses, IDs or keys.
 | Block 9: Bedrock | pass | 07-12-2026 | Nova Pro answered OK using the instance role |
 | Block 9: SQS (partial) | pass | 07-12-2026 | All three names answered NonExistentQueue, including the name outside the policy. IAM simulation: allowed for asaf-issta-jobs, implicitDeny for the other name. Full test in PR 14 |
 | Block 10: SES send | pass | 07-12-2026 | Mail sent from the instance with the role and received |
+
+## Results (PR 13)
+
+Filled in on 08-12-2026, on the real instance. No addresses, IDs or links.
+
+| Check | Result | Date | Note |
+|---|---|---|---|
+| First deploy on a clean instance | pass | 08-12-2026 | The `deploy` workflow run was green |
+| Re-run of the deploy | pass | 08-12-2026 | Green; the data was kept |
+| Stop and start of the instance | pass | 08-12-2026 | Everything came up by itself |
+| Demo cancellation | pass | 08-12-2026 | One cancelled flight gave two offered cases; a Nova Pro call is visible in Langfuse |

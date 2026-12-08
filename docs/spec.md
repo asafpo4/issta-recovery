@@ -87,7 +87,7 @@ flowchart LR
 | Seat safety | Two holds on the last seat: one succeeds, one gets `409 Conflict` (enforced by a DB constraint) |
 | Errors | One JSON shape everywhere: `{"error": {code, message, details, request_id}}` |
 | Access | Traveler: long random one-case link that expires; choosing needs a button. Webhook and Lambda: secret key |
-| Network, data | Outside: `trips-service`, SSH (keys). RAGFlow port: private, t3.medium only. AWS: IAM role. No HTTPS in demo. No secrets in git, no names or emails in Langfuse |
+| Network, data | Outside: `trips-service` (demo key), SSH (keys). RAGFlow: private. AWS: IAM role. No HTTPS in demo. No secrets in git, no names or emails in Langfuse |
 
 | Off the happy path | Behavior |
 |---|---|

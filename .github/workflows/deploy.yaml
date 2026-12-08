@@ -1,0 +1,101 @@
+# Deploys the commit of each run to the EC2 instance (step 13.5), then runs deploy/deploy.sh there.
+# The repository and its logs are PUBLIC: no secret value is printed, and no secret is ever put on a command line.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+
+# Only reads the code. Nothing in this job needs a token to change the repository.
+permissions:
+  contents: read
+
+# One deploy at a time. A deploy that is running finishes; the next one waits in line.
+concurrency:
+  group: deploy-ec2
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Create the SSH key file
+        env:
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          # The key was pasted from Windows: carriage returns would break it, so they are removed.
+          printf '%s\n' "$EC2_SSH_KEY" | tr -d '\r' >"$RUNNER_TEMP/deploy_key"
+          : >"$RUNNER_TEMP/known_hosts"
+
+      - name: Prepare the deploy
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          WEBHOOK_KEY: ${{ secrets.WEBHOOK_KEY }}
+          INTERNAL_KEY: ${{ secrets.INTERNAL_KEY }}
+          DEMO_KEY: ${{ secrets.DEMO_KEY }}
+          SES_VERIFIED_TO: ${{ secrets.SES_VERIFIED_TO }}
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+          LANGFUSE_HOST: ${{ secrets.LANGFUSE_HOST }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          umask 077
+          remote="$RUNNER_TEMP/remote.sh"
+          {
+            echo 'set -euo pipefail'
+            printf 'REPO=%q\nSHA=%q\n' "$REPO" "$SHA"
+            # bash quotes every value itself (%q), so a value can never change the script that runs.
+            for name in EC2_HOST POSTGRES_PASSWORD WEBHOOK_KEY INTERNAL_KEY DEMO_KEY SES_VERIFIED_TO \
+              LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY LANGFUSE_HOST; do
+              printf 'export %s=%q\n' "$name" "${!name-}"
+            done
+            cat <<'REMOTE'
+          # Runs on the instance, as ubuntu. Every command that could read the script's own input has </dev/null.
+          APP=/home/ubuntu/issta
+          if ! command -v git >/dev/null; then
+            # A brand new instance may not have git yet: the same non-interactive install as deploy.sh.
+            cloud-init status --wait </dev/null >/dev/null 2>&1 || true
+            sudo -n env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=600 update -qq </dev/null
+            sudo -n env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=600 install -y -qq git </dev/null
+          fi
+          if [ ! -d "$APP/.git" ]; then
+            # A folder that is not a clone is refused, never deleted: the instance keeps what is there.
+            if [ -e "$APP" ]; then
+              echo "deploy: $APP exists but is not a git clone; nothing was changed" >&2
+              exit 1
+            fi
+            git clone --quiet "https://github.com/$REPO.git" "$APP" </dev/null
+          fi
+          # The commit of THIS run, not the tip of main: a re-run deploys the same commit again.
+          git -C "$APP" fetch --quiet origin "$SHA" </dev/null
+          git -C "$APP" reset --quiet --hard "$SHA" </dev/null
+          if [ "$(git -C "$APP" rev-parse HEAD)" != "$SHA" ]; then
+            echo "deploy: the checkout is not the commit of this run" >&2
+            exit 1
+          fi
+          exec bash "$APP/deploy/deploy.sh"
+          REMOTE
+          } >"$remote"
+
+      - name: Run the deploy on the instance
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          set -euo pipefail
+          # The script goes in on stdin, so no secret is on the remote command line.
+          # StrictHostKeyChecking=accept-new: the first connection records the host key (trust on first use).
+          # LogLevel=ERROR: ssh prints nothing about the address in the public log.
+          ssh -i "$RUNNER_TEMP/deploy_key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=30 \
+            -o ServerAliveInterval=30 -o LogLevel=ERROR -o StrictHostKeyChecking=accept-new \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" "ubuntu@$EC2_HOST" 'bash -s' <"$RUNNER_TEMP/remote.sh"
+
+      - name: Remove the temporary files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deploy_key" "$RUNNER_TEMP/known_hosts" "$RUNNER_TEMP/remote.sh"

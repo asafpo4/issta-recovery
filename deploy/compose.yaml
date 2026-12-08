@@ -1,0 +1,26 @@
+# Postgres on the EC2 instance. Not for the laptop: that is docker-compose.yml in the repo root.
+# Run by deploy/deploy.sh with --env-file, which gives POSTGRES_PASSWORD.
+name: asaf-issta
+
+services:
+  postgres:
+    image: postgres:17.12
+    # Comes back by itself after a stop and start of the instance.
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: issta
+      # Used only when the database is first created.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: issta
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U issta -d issta"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

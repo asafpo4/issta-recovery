@@ -1,0 +1,17 @@
+# Issta agent-service (this machine only). Installed by deploy/deploy.sh into /etc/systemd/system/.
+[Unit]
+Description=Issta agent-service (this machine only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+# The service reads its .env from this folder by itself.
+WorkingDirectory=/home/ubuntu/issta/services/agent-service
+ExecStart=/home/ubuntu/issta/services/agent-service/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8002
+# If the service stops with an error, it is started again.
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
