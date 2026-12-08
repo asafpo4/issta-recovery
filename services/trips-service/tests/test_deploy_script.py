@@ -24,6 +24,9 @@ VALUES = {
     "LANGFUSE_PUBLIC_KEY": "pk-lf-0000",
     "LANGFUSE_SECRET_KEY": "sk-lf-0000",
     "LANGFUSE_HOST": "https://us.cloud.langfuse.com",
+    "RAGFLOW_URL": "http://10.20.30.40:9380",
+    "RAGFLOW_API_KEY": "ragflow-test-key-0123456789",
+    "RAGFLOW_DATASET_ID": "0123456789abcdef0123456789abcdef",
 }
 # What a real failing command might print. None of it may reach the output of the deploy.
 NOISE = "AccessDenied arn:aws:iam::123456789012:role/x someone@example.com 203.0.113.7"
@@ -249,3 +252,47 @@ def test_a_failed_update_fails_the_deploy_and_says_how_to_see_why(machine):
 def test_the_watcher_is_not_touched_when_the_seed_fails(machine):
     assert machine.deploy(fail_on="systemctl start asaf-issta-seed").returncode != 0
     assert not any("lambda" in line for line in machine.called())
+
+
+RAGFLOW_NAMES = ["RAGFLOW_URL", "RAGFLOW_API_KEY", "RAGFLOW_DATASET_ID"]
+
+
+def no_ragflow_value(text: str):
+    for name in RAGFLOW_NAMES:
+        assert VALUES[name] not in text
+    assert "10.20.30.40" not in text
+
+
+def test_the_ragflow_values_reach_the_agent_file_and_nothing_else(machine):
+    result = machine.deploy()
+    assert result.returncode == 0, result.stdout + result.stderr
+    written = (machine.app / "services" / "agent-service" / ".env").read_text().splitlines()
+    for name in RAGFLOW_NAMES:
+        assert f"{name}={VALUES[name]}" in written
+    for text in (result.stdout + result.stderr, machine.log.read_text(), machine.calls.read_text()):
+        no_ragflow_value(text)
+    no_ragflow_value(machine.seen_env.read_text())
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"RAGFLOW_API_KEY": ""}, {"RAGFLOW_URL": "http://203.0.113.99:9380"}],
+    ids=["partial set", "public address"],
+)
+def test_a_wrong_ragflow_setting_stops_before_anything_changes(machine, change):
+    result = machine.deploy(values={**VALUES, **change})
+    output = result.stdout + result.stderr
+    assert result.returncode != 0 and "RAGFLOW" in output
+    assert not machine.calls.exists()  # no program ran
+    assert not machine.log.exists()
+    assert not list(machine.app.rglob(".env*"))
+    no_ragflow_value(output)
+    assert "203.0.113.99" not in output
+
+
+def test_a_deploy_without_ragflow_works_as_before(machine):
+    result = machine.deploy(values={k: v for k, v in VALUES.items() if k not in RAGFLOW_NAMES})
+    assert result.returncode == 0, result.stdout + result.stderr
+    written = (machine.app / "services" / "agent-service" / ".env").read_text().splitlines()
+    for name in RAGFLOW_NAMES:
+        assert f"{name}=" in written

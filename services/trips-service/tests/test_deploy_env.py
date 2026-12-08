@@ -145,3 +145,70 @@ def test_without_a_verified_address_email_is_only_stored(tmp_path, monkeypatch, 
     s = load(tmp_path, monkeypatch, values)
     assert "EMAIL_MODE=store" in trips_lines(tmp_path)
     assert s.email_mode == "store"
+
+
+# ---------- RAGFlow (PR 16) ----------
+
+RAGFLOW = {
+    "RAGFLOW_URL": "http://10.20.30.40:9380",
+    "RAGFLOW_API_KEY": "ragflow-Test_key.0123456789",
+    "RAGFLOW_DATASET_ID": "0123456789abcdef0123456789abcdef",
+}
+
+
+def refused(tmp_path, values):
+    result = run(tmp_path, values)
+    assert result.returncode != 0
+    assert not list(tmp_path.rglob(".env*"))  # nothing was written
+    return result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        ["RAGFLOW_URL"],
+        ["RAGFLOW_API_KEY"],
+        ["RAGFLOW_DATASET_ID"],
+        ["RAGFLOW_URL", "RAGFLOW_API_KEY"],
+        ["RAGFLOW_URL", "RAGFLOW_DATASET_ID"],
+        ["RAGFLOW_API_KEY", "RAGFLOW_DATASET_ID"],
+    ],
+)
+def test_a_partial_ragflow_set_is_refused_without_printing_a_value(tmp_path, given):
+    output = refused(tmp_path, {**VALUES, **{name: RAGFLOW[name] for name in given}})
+    assert "all three RAGFLOW_" in output
+    assert not any(value in output for value in RAGFLOW.values())
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://203.0.113.7:9380",  # a public address
+        "http://172.15.0.1:9380",  # just outside the private 172 range
+        "http://172.32.0.1:9380",
+        "http://193.168.0.1:9380",
+        "http://127.0.0.1:9380",  # the app instance itself, not the RAGFlow machine
+        "http://ragflow.example.com:9380",
+        "http://10.0.0.5.example.com:9380",
+        "http://10.0.0.999:9380",
+        "https://10.0.0.5:9380",
+        "http://10.0.0.5",  # no port
+        "http://10.0.0.5:9380/api",
+        "http://user@10.0.0.5:9380",
+        "10.0.0.5:9380",
+    ],
+)
+def test_a_ragflow_address_that_is_not_private_is_refused_without_printing_it(tmp_path, url):
+    output = refused(tmp_path, {**VALUES, **RAGFLOW, "RAGFLOW_URL": url})
+    assert "RAGFLOW_URL" in output
+    assert url not in output
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [("RAGFLOW_API_KEY", "key with space"), ("RAGFLOW_API_KEY", "key$HOME"), ("RAGFLOW_DATASET_ID", "id\nAPP_ENV=local")],
+)
+def test_an_unsafe_ragflow_value_is_refused_without_printing_it(tmp_path, name, value):
+    output = refused(tmp_path, {**VALUES, **RAGFLOW, name: value})
+    assert name in output
+    assert value not in output
