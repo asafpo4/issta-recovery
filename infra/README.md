@@ -1171,3 +1171,11 @@ Filled in on 08-12-2026, on the real instance. No addresses, IDs or links.
 | Re-run of the deploy | pass | 08-12-2026 | Green; the data was kept |
 | Stop and start of the instance | pass | 08-12-2026 | Everything came up by itself |
 | Demo cancellation | pass | 08-12-2026 | One cancelled flight gave two offered cases; a Nova Pro call is visible in Langfuse |
+
+## Results (PR 15)
+
+Filled in on 08-12-2026, from the Lambda console test. No addresses, IDs or keys.
+
+| Check | Result | Date | Note |
+|---|---|---|---|
+| Block 18.4: data.gov.il from Lambda | pass | 08-12-2026 | The test answered "trips-service is not reachable": the feed was read first, then the post failed as expected while port 8000 was closed |

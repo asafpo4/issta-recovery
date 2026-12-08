@@ -19,6 +19,9 @@ import urllib.request
 from typing import Any
 
 logger = logging.getLogger("flight-watcher")
+# Lambda's Python runtime shows only WARNING and above by default. Without this line the INFO line of a successful
+# run never reaches CloudWatch. Only this logger changes; the root logger and the libraries stay as they are.
+logger.setLevel(logging.INFO)
 
 RESOURCE_ID = "e83f763b-b7d7-479e-b172-ae981ddc6de5"  # the Israir flights resource on data.gov.il
 FEED_URL = "https://data.gov.il/api/3/action/datastore_search"
