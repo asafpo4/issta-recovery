@@ -618,3 +618,38 @@ def test_a_failed_pass_is_logged_as_email_and_does_not_raise(monkeypatch, caplog
         main_module.run_email_once(None)
 
     assert [r.getMessage() for r in caplog.records] == ["email pass failed: OperationalError"]
+
+
+# ---------------------------------------------------------------- our INFO lines in the journal (14.5)
+
+
+@pytest.fixture(autouse=True)
+def app_logger_as_before():
+    # The startup adds a handler to the "app" logger: put it back, so no test leaves it to the next one.
+    logger = logging.getLogger("app")
+    before = logger.level, list(logger.handlers)
+    logger.handlers = []
+    yield logger
+    logger.setLevel(before[0])
+    logger.handlers = before[1]
+
+
+def test_a_sent_email_is_visible_after_the_startup(startup, db, monkeypatch, capsys):
+    new = add_notification(db)
+
+    run_startup()
+    email.deliver_pending(db, FakeSes(), ses_settings())
+
+    assert f"INFO app.email: email of notification {new}: SENT" in capsys.readouterr().err.splitlines()
+
+
+def test_only_the_app_logger_goes_to_info(startup, app_logger_as_before):
+    others = ["", "httpx2", "botocore", "boto3", "urllib3"]
+    before = [logging.getLogger(name).getEffectiveLevel() for name in others]
+
+    run_startup()
+    run_startup()  # a second start must not print every line twice
+
+    assert app_logger_as_before.level == logging.INFO
+    assert len(app_logger_as_before.handlers) == 1
+    assert [logging.getLogger(name).getEffectiveLevel() for name in others] == before

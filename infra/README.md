@@ -881,6 +881,78 @@ Claude Code reads `.mcp.json` when it starts. The `aws` server uses `AWS_REGION=
 
 ---
 
+## Block 15: the email demo (own, PR 14)
+
+**Needs:** the instance running and the deploy of PR 14 done, with the `SES_VERIFIED_TO` secret set. **Cost:** cents. Email goes only to your verified address; every other traveler's notification is stored only.
+
+1. **Browser**: open `http://<elastic-ip>:8000/demo` (any user name, password `DEMO_KEY`).
+2. Cancel **any seeded flight** in the list, but **not 9001** (the hotel scenario, whose bookings do not have your address). The seed gives your address to one booking of every other flight.
+3. Check your inbox **and the spam folder** for "Issta: update about your trip". After you choose on the offer page, a second email confirms the choice.
+4. **Instance**:
+
+```bash
+sudo journalctl -u asaf-issta-trips --since "10 min ago" | grep "email of notification"
+```
+
+**Expected:** `INFO app.email: email of notification <number>: SENT`. `RETRY` or `FAILED` come with the error class only.
+
+**To repeat:** cancel another flight. Nothing needs a reset.
+
+The offer link opens only from the IP address that the security group allows on port 8000 (block 2, "When your IP changes").
+
+### Fallbacks (only if no email arrives)
+
+**Instance**, open the database:
+
+```bash
+cd /home/ubuntu/issta && sudo docker compose -f deploy/compose.yaml --env-file .env exec postgres psql -U issta -d issta
+```
+
+What happened to the last notifications:
+
+```sql
+SELECT notification_id, status, attempts, updated_at FROM trips.email_delivery ORDER BY notification_id DESC LIMIT 10;
+```
+
+`SKIPPED` = not your booking (or email is off). `SENDING` = the service stopped during a send; it is not sent again.
+
+If the flight you cancelled gave only `SKIPPED`, find a flight that has your address. The prompt keeps the address out of the shell history:
+
+```sql
+\prompt 'Your SES address: ' a
+SELECT f.flight_number, f.scheduled_time, b.id AS booking
+FROM trips.booking b
+JOIN trips.segment s ON s.booking_id = b.id AND s.leg = 'outbound' AND s.status = 'confirmed'
+JOIN trips.flight f ON f.id = s.flight_id
+WHERE lower(b.traveler_email) = lower(:'a') AND b.status = 'ACTIVE' AND f.scheduled_time > now()
+  AND NOT EXISTS (SELECT 1 FROM trips.disruption d WHERE d.flight_id = f.id)
+ORDER BY f.scheduled_time LIMIT 10;
+```
+
+Type `\q` to leave.
+
+## Block 16: the dead-letter queue test (own, PR 14)
+
+**Purpose:** see on real SQS that a job that always fails lands in `asaf-issta-jobs-dlq` after 3 receives. **Needs:** the instance running (agent-service is the receiver). **Cost:** $0.
+
+1. **Console** → **SQS** → **Queues**: `asaf-issta-jobs` and `asaf-issta-jobs-dlq` both show **0** messages available and **0** in flight. If not, stop.
+2. Open `asaf-issta-jobs` → **Send and receive messages** → body `asaf-issta dlq test` (not a valid job) → **Send message**.
+3. **Do not press "Poll for messages" on this queue**: each poll counts as a receive.
+4. Wait about **8 minutes** (3 receives, 150 seconds apart).
+5. **Instance**:
+
+```bash
+sudo journalctl -u asaf-issta-agent --since "15 min ago" | grep "invalid job"
+```
+
+**Expected:** three lines, with `receive 1`, `receive 2` and `receive 3`.
+
+6. **Console** → **Queues** (refresh): `asaf-issta-jobs-dlq` shows **1** message, `asaf-issta-jobs` shows **0**.
+
+**Clean up:** open `asaf-issta-jobs-dlq` → **Send and receive messages** → **Poll for messages** → open the message and check that its body is `asaf-issta dlq test` → select **only** it → **Delete**. **Never use Purge**: it would also delete real failed jobs.
+
+---
+
 ## Results (PR 11)
 
 Fill in "pass" or "fail" and a short note. No addresses, IDs or keys.

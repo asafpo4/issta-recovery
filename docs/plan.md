@@ -51,7 +51,7 @@ The same code runs on the laptop and on the t3.medium; only the `.env` file diff
 | `BEDROCK_MODEL_ID`, `BEDROCK_REGION`, `LLM_TIMEOUT_SECONDS` | defaults `amazon.nova-pro-v1:0`, `us-east-1`, `15` | same |
 | `BEDROCK_AWS_PROFILE` | your profile name (required for `bedrock` under local, read only in bedrock mode) | empty (the instance role) |
 | `RAGFLOW_URL`, `RAGFLOW_API_KEY`, `RAGFLOW_DATASET_ID` | empty: fixed template | private address of RAGFlow |
-| `EMAIL_MODE`, `SES_SENDER`, `SES_VERIFIED_TO` | `store` (no send) | `ses` + your verified address |
+| `EMAIL_MODE`, `SES_VERIFIED_TO` | `store` (no send) | `ses` + your verified address (sender and only recipient) |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` | your Langfuse project | same |
 
 ## The queue
@@ -189,7 +189,7 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 | 11 | **Risk checks**: data.gov.il reached from AWS, RAGFlow API reached privately from the t3.medium, permissions, SES verify. Results written in the PR | Manual | 0.5 / 1.5 |
 | 12 | `infra/README.md` runbook + resources (table below); each block has a verify command and the expected result | Manual, per block | 0.5 / 3 |
 | 13 | CD: `deploy.yaml` + `deploy/deploy.sh` + 3 systemd units; the full clean-instance pipeline (see "What moved") | Health check ends the job; first run on the clean t3.medium, then re-run | 2 / 3 |
-| 14 | SES email (`EMAIL_MODE=ses`, only your verified address); the queues already exist (PR 13) | moto and SES mocks unchanged; one manual DLQ test on real SQS | 1 / 1.5 |
+| 14 | SES email (`EMAIL_MODE=ses`, only your verified address): one sender thread in `trips-service` (`app/email.py`) with an `email_delivery` table, never sent twice, old notifications skipped; the queues already exist (PR 13). Demo and DLQ steps: `infra/README.md`, blocks 15 and 16 | Fake SES client: retries, timeouts, other travelers, store mode; one manual DLQ test on real SQS | 1 / 1.5 |
 | 15 | Lambda deploy (zip + `update-function-code` via the t3.medium) + EventBridge schedule. The Lambda does not seed; the fixture stays as the weekly table | Watcher tests from PR 8 unchanged | 1 / 2 |
 | 16 | RAGFlow: new dataset with the law text, `.env` points at its private address | Fake RAGFlow tests unchanged; one manual explain | 0.5 / 1.5 |
 | 17 | Hotel: extra nights abroad, penalty from the policy; cost checks (2,000 NIS, before-trip formula); 18:00 rule | Table-driven cost checks; hotel calls mocked | 2 / 3 |

@@ -32,6 +32,17 @@ def run_timers_once() -> None:
         run_timers(conn, get_suppliers_client(), now, settings.public_base_url)
 
 
+def show_app_info_logs() -> None:
+    """Print our own INFO lines to stderr, which systemd puts in the journal. Without this Python shows only
+    warnings and errors. Only the "app" logger changes: the root and the libraries stay at WARNING."""
+    logger = logging.getLogger("app")
+    logger.setLevel(logging.INFO)
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+        logger.addHandler(handler)
+
+
 def run_email_once(client: BaseClient | None) -> None:
     try:
         with connect() as conn:
@@ -55,6 +66,7 @@ def start_email_thread(settings: Settings) -> TimerThread | None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    show_app_info_logs()
     # Check the settings when the service starts, so a bad .env stops it at once.
     get_settings()
     # Create the tables if they are missing (the seed command does the same).
