@@ -1,0 +1,20 @@
+# Seeds travelers for the next days of flights: at every boot, and at the end of each deploy
+# ("systemctl start"). Safe to run again: the seed only adds what is missing.
+[Unit]
+Description=Issta seed of travelers
+# Both services create their tables when they start, so the seed runs after them, never at the same time.
+After=asaf-issta-suppliers.service asaf-issta-trips.service
+Wants=asaf-issta-suppliers.service asaf-issta-trips.service
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/issta/services/trips-service
+# After= only means "was started", not "is ready". At boot the services need time: wait until they answer.
+ExecStartPre=/bin/bash /home/ubuntu/issta/deploy/wait_for_health.sh http://127.0.0.1:8001/health 120
+ExecStartPre=/bin/bash /home/ubuntu/issta/deploy/wait_for_health.sh http://127.0.0.1:8000/health 120
+ExecStart=/home/ubuntu/issta/services/trips-service/.venv/bin/python -m app.seed
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

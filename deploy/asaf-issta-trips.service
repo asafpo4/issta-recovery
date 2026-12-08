@@ -1,0 +1,17 @@
+# Issta trips-service (the only one reachable from outside). Installed by deploy/deploy.sh into /etc/systemd/system/.
+[Unit]
+Description=Issta trips-service (the only one reachable from outside)
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+User=ubuntu
+# The service reads its .env from this folder by itself.
+WorkingDirectory=/home/ubuntu/issta/services/trips-service
+ExecStart=/home/ubuntu/issta/services/trips-service/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+# At boot Postgres may not be ready yet: the service then fails and is started again.
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
