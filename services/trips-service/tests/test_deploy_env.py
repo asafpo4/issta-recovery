@@ -122,3 +122,26 @@ def test_an_unsafe_value_is_refused_without_printing_it(tmp_path, name, value):
 def test_a_partial_langfuse_set_is_refused(tmp_path):
     result = run(tmp_path, {**VALUES, "LANGFUSE_HOST": ""})
     assert result.returncode != 0 and "LANGFUSE" in result.stderr
+
+
+# ---------- email (step 14.5) ----------
+
+
+def trips_lines(tmp_path):
+    return (tmp_path / "services" / "trips-service" / ".env").read_text().splitlines()
+
+
+def test_with_a_verified_address_email_is_sent_through_ses(tmp_path, monkeypatch):
+    s = load(tmp_path, monkeypatch, VALUES)
+    assert "EMAIL_MODE=ses" in trips_lines(tmp_path)
+    assert s.email_mode == "ses"
+
+
+@pytest.mark.parametrize("address", [None, ""])  # GitHub passes an unset secret as an empty value
+def test_without_a_verified_address_email_is_only_stored(tmp_path, monkeypatch, address):
+    values = {k: v for k, v in VALUES.items() if k != "SES_VERIFIED_TO"}
+    if address is not None:
+        values["SES_VERIFIED_TO"] = address
+    s = load(tmp_path, monkeypatch, values)
+    assert "EMAIL_MODE=store" in trips_lines(tmp_path)
+    assert s.email_mode == "store"

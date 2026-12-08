@@ -65,6 +65,10 @@ write_file() {
 
 database_url="postgresql://issta:${POSTGRES_PASSWORD}@127.0.0.1:5432/issta"
 
+# Email is on exactly when there is an address to send to. To turn it off, remove the secret and deploy again.
+email_mode=store
+if [ -n "${SES_VERIFIED_TO-}" ]; then email_mode=ses; fi
+
 # Read by docker compose (deploy/compose.yaml).
 write_file "$target/.env" "POSTGRES_PASSWORD=$POSTGRES_PASSWORD"
 
@@ -73,6 +77,7 @@ write_file "$target/services/trips-service/.env" \
   "DATABASE_URL=$database_url" \
   "SUPPLIERS_URL=http://127.0.0.1:8001" \
   "SES_VERIFIED_TO=${SES_VERIFIED_TO-}" \
+  "EMAIL_MODE=$email_mode" \
   "SQS_ENDPOINT_URL=" \
   "JOBS_QUEUE_NAME=asaf-issta-jobs" \
   "AWS_REGION=us-east-1" \

@@ -802,6 +802,157 @@ GitHub **cannot show a secret again** after you save it. Before you paste `DEMO_
 
 ---
 
+## Block 14: read-only AWS access for Claude Code (own, PR 14)
+
+**Purpose:** Claude Code reads AWS through the MCP proxy (`.mcp.json`, server `aws`). It uses a local profile `asaf-issta-mcp` that assumes the read-only role `asaf-issta-mcp-readonly`. The role has one inline policy, `asaf-issta-mcp-policy`, which is narrow: it reads our two queues, the watcher's logs and the instance list, and nothing else. **Cost:** $0.
+
+**Why no `--read-only` flag:** the proxy's `--read-only` flag hides the API tool that the proxy needs, so the limit is in the role instead.
+
+### 14.1 Create the role (only if it is missing)
+
+**Console** → **IAM** → **Roles** → **Create role** → **Custom trust policy**. Trust only your own IAM user (replace `<your-user-arn>`, found under **IAM** → **Users**). Name the role `asaf-issta-mcp-readonly`. Do not attach any managed policy.
+
+**Expected:** the role exists with no permissions yet.
+
+### 14.2 Add the inline policy
+
+**Console** → **IAM** → **Roles** → `asaf-issta-mcp-readonly` → **Add permissions** → **Create inline policy** → **JSON**. Paste the policy below, replacing `<ACCOUNT>` with your account ID (from **IAM** → **Dashboard**). Name it `asaf-issta-mcp-policy`.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Sid": "SeeInstances", "Effect": "Allow", "Action": ["ec2:DescribeInstances", "ec2:DescribeInstanceStatus"], "Resource": "*"},
+    {"Sid": "SeeOurQueues", "Effect": "Allow", "Action": ["sqs:GetQueueUrl", "sqs:GetQueueAttributes"], "Resource": ["arn:aws:sqs:us-east-1:<ACCOUNT>:asaf-issta-jobs", "arn:aws:sqs:us-east-1:<ACCOUNT>:asaf-issta-jobs-dlq"]},
+    {"Sid": "ReadWatcherLogs", "Effect": "Allow", "Action": ["logs:DescribeLogStreams", "logs:GetLogEvents", "logs:FilterLogEvents"], "Resource": "arn:aws:logs:us-east-1:<ACCOUNT>:log-group:/aws/lambda/asaf-issta-flight-watcher:*"}
+  ]
+}
+```
+
+**Expected:** the role lists one inline policy. The role has no other policy.
+
+### 14.3 Add the local profile
+
+**Laptop**, in `~/.aws/config` (edit it with your editor, not with a command that prints it). Replace `<your-profile>` with the profile you already use and `<ACCOUNT>` with your account ID:
+
+```ini
+[profile asaf-issta-mcp]
+role_arn = arn:aws:iam::<ACCOUNT>:role/asaf-issta-mcp-readonly
+source_profile = <your-profile>
+region = us-east-1
+```
+
+### 14.4 Check the profile
+
+**Laptop**. Prints `role ok` only if the profile assumes the role. It prints no account ID:
+
+```bash
+aws sts get-caller-identity --profile asaf-issta-mcp --query Arn --output text | grep -q 'asaf-issta-mcp-readonly' && echo "role ok"
+```
+
+**Expected:** `role ok`. Anything else: check the trust policy and `source_profile`.
+
+### 14.5 Check the policy without changing anything
+
+**Laptop**, default profile. `simulate-principal-policy` only asks AWS what the role may do. It changes nothing. The account ID stays in a shell variable and is not printed:
+
+```bash
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+ROLE="arn:aws:iam::$ACCOUNT:role/asaf-issta-mcp-readonly"
+JOBS="arn:aws:sqs:us-east-1:$ACCOUNT:asaf-issta-jobs"
+sim() { echo "$1: $(aws iam simulate-principal-policy --policy-source-arn "$ROLE" --action-names "$1" --resource-arns "$2" --query 'EvaluationResults[0].EvalDecision' --output text)"; }
+sim sqs:GetQueueAttributes "$JOBS"
+sim sqs:SendMessage "$JOBS"
+sim ec2:TerminateInstances '*'
+```
+
+**Expected:**
+- `sqs:GetQueueAttributes: allowed`
+- `sqs:SendMessage: implicitDeny`
+- `ec2:TerminateInstances: implicitDeny`
+
+Anything else: stop. Do not change the policy by guessing.
+
+### 14.6 Use it
+
+Claude Code reads `.mcp.json` when it starts. The `aws` server uses `AWS_REGION=us-east-1` and this profile, and it needs `uvx` installed. The `github` server needs `gh` installed and logged in (`gh auth login`), because it sends the output of `gh auth token`.
+
+**Undo:** in **IAM** → **Roles** → `asaf-issta-mcp-readonly`, delete the inline policy `asaf-issta-mcp-policy` first, then delete the role. Delete the `[profile asaf-issta-mcp]` block from `~/.aws/config`.
+
+---
+
+## Block 15: the email demo (own, PR 14)
+
+**Needs:** the instance running and the deploy of PR 14 done, with the `SES_VERIFIED_TO` secret set. **Cost:** cents. Email goes only to your verified address; every other traveler's notification is stored only.
+
+1. **Browser**: open `http://<elastic-ip>:8000/demo` (any user name, password `DEMO_KEY`).
+2. Cancel **any seeded flight** in the list, but **not 9001** (the hotel scenario, whose bookings do not have your address). The seed gives your address to one booking of every other flight.
+3. Check your inbox **and the spam folder** for "Issta: update about your trip". After you choose on the offer page, a second email confirms the choice.
+4. **Instance**:
+
+```bash
+sudo journalctl -u asaf-issta-trips --since "10 min ago" | grep "email of notification"
+```
+
+**Expected:** `INFO app.email: email of notification <number>: SENT`. `RETRY` or `FAILED` come with the error class only.
+
+**To repeat:** cancel another flight. Nothing needs a reset.
+
+The offer link opens only from the IP address that the security group allows on port 8000 (block 2, "When your IP changes").
+
+### Fallbacks (only if no email arrives)
+
+**Instance**, open the database:
+
+```bash
+cd /home/ubuntu/issta && sudo docker compose -f deploy/compose.yaml --env-file .env exec postgres psql -U issta -d issta
+```
+
+What happened to the last notifications:
+
+```sql
+SELECT notification_id, status, attempts, updated_at FROM trips.email_delivery ORDER BY notification_id DESC LIMIT 10;
+```
+
+`SKIPPED` = not your booking (or email is off). `SENDING` = the service stopped during a send; it is not sent again.
+
+If the flight you cancelled gave only `SKIPPED`, find a flight that has your address. The prompt keeps the address out of the shell history:
+
+```sql
+\prompt 'Your SES address: ' a
+SELECT f.flight_number, f.scheduled_time, b.id AS booking
+FROM trips.booking b
+JOIN trips.segment s ON s.booking_id = b.id AND s.leg = 'outbound' AND s.status = 'confirmed'
+JOIN trips.flight f ON f.id = s.flight_id
+WHERE lower(b.traveler_email) = lower(:'a') AND b.status = 'ACTIVE' AND f.scheduled_time > now()
+  AND NOT EXISTS (SELECT 1 FROM trips.disruption d WHERE d.flight_id = f.id)
+ORDER BY f.scheduled_time LIMIT 10;
+```
+
+Type `\q` to leave.
+
+## Block 16: the dead-letter queue test (own, PR 14)
+
+**Purpose:** see on real SQS that a job that always fails lands in `asaf-issta-jobs-dlq` after 3 receives. **Needs:** the instance running (agent-service is the receiver). **Cost:** $0.
+
+1. **Console** → **SQS** → **Queues**: `asaf-issta-jobs` and `asaf-issta-jobs-dlq` both show **0** messages available and **0** in flight. If not, stop.
+2. Open `asaf-issta-jobs` → **Send and receive messages** → body `asaf-issta dlq test` (not a valid job) → **Send message**.
+3. **Do not press "Poll for messages" on this queue**: each poll counts as a receive.
+4. Wait about **8 minutes** (3 receives, 150 seconds apart).
+5. **Instance**:
+
+```bash
+sudo journalctl -u asaf-issta-agent --since "15 min ago" | grep "invalid job"
+```
+
+**Expected:** three lines, with `receive 1`, `receive 2` and `receive 3`.
+
+6. **Console** → **Queues** (refresh): `asaf-issta-jobs-dlq` shows **1** message, `asaf-issta-jobs` shows **0**.
+
+**Clean up:** open `asaf-issta-jobs-dlq` → **Send and receive messages** → **Poll for messages** → open the message and check that its body is `asaf-issta dlq test` → select **only** it → **Delete**. **Never use Purge**: it would also delete real failed jobs.
+
+---
+
 ## Results (PR 11)
 
 Fill in "pass" or "fail" and a short note. No addresses, IDs or keys.
