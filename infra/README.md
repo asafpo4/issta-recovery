@@ -802,6 +802,85 @@ GitHub **cannot show a secret again** after you save it. Before you paste `DEMO_
 
 ---
 
+## Block 14: read-only AWS access for Claude Code (own, PR 14)
+
+**Purpose:** Claude Code reads AWS through the MCP proxy (`.mcp.json`, server `aws`). It uses a local profile `asaf-issta-mcp` that assumes the read-only role `asaf-issta-mcp-readonly`. The role has one inline policy, `asaf-issta-mcp-policy`, which is narrow: it reads our two queues, the watcher's logs and the instance list, and nothing else. **Cost:** $0.
+
+**Why no `--read-only` flag:** the proxy's `--read-only` flag hides the API tool that the proxy needs, so the limit is in the role instead.
+
+### 14.1 Create the role (only if it is missing)
+
+**Console** → **IAM** → **Roles** → **Create role** → **Custom trust policy**. Trust only your own IAM user (replace `<your-user-arn>`, found under **IAM** → **Users**). Name the role `asaf-issta-mcp-readonly`. Do not attach any managed policy.
+
+**Expected:** the role exists with no permissions yet.
+
+### 14.2 Add the inline policy
+
+**Console** → **IAM** → **Roles** → `asaf-issta-mcp-readonly` → **Add permissions** → **Create inline policy** → **JSON**. Paste the policy below, replacing `<ACCOUNT>` with your account ID (from **IAM** → **Dashboard**). Name it `asaf-issta-mcp-policy`.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Sid": "SeeInstances", "Effect": "Allow", "Action": ["ec2:DescribeInstances", "ec2:DescribeInstanceStatus"], "Resource": "*"},
+    {"Sid": "SeeOurQueues", "Effect": "Allow", "Action": ["sqs:GetQueueUrl", "sqs:GetQueueAttributes"], "Resource": ["arn:aws:sqs:us-east-1:<ACCOUNT>:asaf-issta-jobs", "arn:aws:sqs:us-east-1:<ACCOUNT>:asaf-issta-jobs-dlq"]},
+    {"Sid": "ReadWatcherLogs", "Effect": "Allow", "Action": ["logs:DescribeLogStreams", "logs:GetLogEvents", "logs:FilterLogEvents"], "Resource": "arn:aws:logs:us-east-1:<ACCOUNT>:log-group:/aws/lambda/asaf-issta-flight-watcher:*"}
+  ]
+}
+```
+
+**Expected:** the role lists one inline policy. The role has no other policy.
+
+### 14.3 Add the local profile
+
+**Laptop**, in `~/.aws/config` (edit it with your editor, not with a command that prints it). Replace `<your-profile>` with the profile you already use and `<ACCOUNT>` with your account ID:
+
+```ini
+[profile asaf-issta-mcp]
+role_arn = arn:aws:iam::<ACCOUNT>:role/asaf-issta-mcp-readonly
+source_profile = <your-profile>
+region = us-east-1
+```
+
+### 14.4 Check the profile
+
+**Laptop**. Prints `role ok` only if the profile assumes the role. It prints no account ID:
+
+```bash
+aws sts get-caller-identity --profile asaf-issta-mcp --query Arn --output text | grep -q 'asaf-issta-mcp-readonly' && echo "role ok"
+```
+
+**Expected:** `role ok`. Anything else: check the trust policy and `source_profile`.
+
+### 14.5 Check the policy without changing anything
+
+**Laptop**, default profile. `simulate-principal-policy` only asks AWS what the role may do. It changes nothing. The account ID stays in a shell variable and is not printed:
+
+```bash
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+ROLE="arn:aws:iam::$ACCOUNT:role/asaf-issta-mcp-readonly"
+JOBS="arn:aws:sqs:us-east-1:$ACCOUNT:asaf-issta-jobs"
+sim() { echo "$1: $(aws iam simulate-principal-policy --policy-source-arn "$ROLE" --action-names "$1" --resource-arns "$2" --query 'EvaluationResults[0].EvalDecision' --output text)"; }
+sim sqs:GetQueueAttributes "$JOBS"
+sim sqs:SendMessage "$JOBS"
+sim ec2:TerminateInstances '*'
+```
+
+**Expected:**
+- `sqs:GetQueueAttributes: allowed`
+- `sqs:SendMessage: implicitDeny`
+- `ec2:TerminateInstances: implicitDeny`
+
+Anything else: stop. Do not change the policy by guessing.
+
+### 14.6 Use it
+
+Claude Code reads `.mcp.json` when it starts. The `aws` server uses `AWS_REGION=us-east-1` and this profile, and it needs `uvx` installed. The `github` server needs `gh` installed and logged in (`gh auth login`), because it sends the output of `gh auth token`.
+
+**Undo:** in **IAM** → **Roles** → `asaf-issta-mcp-readonly`, delete the inline policy `asaf-issta-mcp-policy` first, then delete the role. Delete the `[profile asaf-issta-mcp]` block from `~/.aws/config`.
+
+---
+
 ## Results (PR 11)
 
 Fill in "pass" or "fail" and a short note. No addresses, IDs or keys.
