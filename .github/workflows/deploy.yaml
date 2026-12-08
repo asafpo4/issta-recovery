@@ -4,7 +4,7 @@ name: deploy
 
 on:
   push:
-    branches: [main, m3-cd]  # m3-cd is TEMPORARY, for the tests of 13.5; the line is removed in 13.6
+    branches: [main]
 
 # Only reads the code. Nothing in this job needs a token to change the repository.
 permissions:

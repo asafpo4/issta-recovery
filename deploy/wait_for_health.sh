@@ -8,7 +8,8 @@ limit=$2
 end=$((SECONDS + limit))  # SECONDS: how long this shell has been running
 
 until curl -fsS --max-time 2 -o /dev/null "$url" 2>/dev/null; do
-  if [ "$SECONDS" -ge "$end" ]; then
+  # -gt, not -ge: SECONDS counts whole seconds, so "equal" can come up to a second early.
+  if [ "$SECONDS" -gt "$end" ]; then
     echo "wait_for_health: no answer from $url after $limit seconds" >&2
     exit 1
   fi

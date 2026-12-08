@@ -64,7 +64,7 @@ The same code runs on the laptop and on the t3.medium; only the `.env` file diff
 - **On AWS**, `SQS_ENDPOINT_URL` is empty, so boto3 talks to the real queue. No code change.
 - Considered: a queue table in Postgres. Rejected: it is a second code path that would be thrown away in M3.
 
-**Real SQS + DLQ comes in M3, PR 14.** M1 and M2 use one local queue with no DLQ. The "3 failed tries → DLQ" behavior is built in M2 (PR 10) against moto's redrive policy, then checked on real SQS in M3.
+**The real SQS queues and the DLQ are created by hand in M3, PR 13** (`infra/README.md`, block 12; the code only looks them up on AWS). M1 and M2 use one local queue with no DLQ. The "3 failed tries → DLQ" behavior is built in M2 (PR 10) against moto's redrive policy, then checked on real SQS in M3.
 
 **Risk of postponing the real SQS**: moto is close to SQS, not identical. What we cannot see until M3:
 - the IAM permissions of the instance role on the queues
@@ -189,7 +189,7 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 | 11 | **Risk checks**: data.gov.il reached from AWS, RAGFlow API reached privately from the t3.medium, permissions, SES verify. Results written in the PR | Manual | 0.5 / 1.5 |
 | 12 | `infra/README.md` runbook + resources (table below); each block has a verify command and the expected result | Manual, per block | 0.5 / 3 |
 | 13 | CD: `deploy.yaml` + `deploy/deploy.sh` + 3 systemd units; the full clean-instance pipeline (see "What moved") | Health check ends the job; first run on the clean t3.medium, then re-run | 2 / 3 |
-| 14 | Real SQS + DLQ (only `.env` changes); SES email (`EMAIL_MODE=ses`, only your verified address) | moto and SES mocks unchanged; one manual DLQ test on real SQS | 1 / 1.5 |
+| 14 | SES email (`EMAIL_MODE=ses`, only your verified address); the queues already exist (PR 13) | moto and SES mocks unchanged; one manual DLQ test on real SQS | 1 / 1.5 |
 | 15 | Lambda deploy (zip + `update-function-code` via the t3.medium) + EventBridge schedule. The Lambda does not seed; the fixture stays as the weekly table | Watcher tests from PR 8 unchanged | 1 / 2 |
 | 16 | RAGFlow: new dataset with the law text, `.env` points at its private address | Fake RAGFlow tests unchanged; one manual explain | 0.5 / 1.5 |
 | 17 | Hotel: extra nights abroad, penalty from the policy; cost checks (2,000 NIS, before-trip formula); 18:00 rule | Table-driven cost checks; hotel calls mocked | 2 / 3 |
@@ -207,7 +207,7 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 | IAM role `asaf-issta-ec2-role`: our SQS queues, Bedrock (2 models), SES send, `lambda:UpdateFunctionCode` on `asaf-issta-flight-watcher` only | Console | $0 |
 | EC2 `asaf-issta-app`, t3.medium, gp3 30 GB | Console (AWS tutorial) | $0.042/h when on; disk ~$0.08/day always |
 | Elastic IP `asaf-issta-eip` | Console (CD tutorial, "Give the instance a fixed address") | ~$0.12/day, also while stopped |
-| SQS `asaf-issta-jobs` + `asaf-issta-jobs-dlq` | AWS CLI | ~$0 |
+| SQS `asaf-issta-jobs` + `asaf-issta-jobs-dlq` (created in PR 13) | Console (`infra/README.md`, block 12) | ~$0 |
 | SES identity: your address | AWS CLI | $0 |
 | Lambda `asaf-issta-flight-watcher` + role `asaf-issta-lambda-role` (logs only); its secret set once as an env variable | AWS CLI | cents |
 | EventBridge schedule `asaf-issta-every-15m` | AWS CLI | ~$0 |
@@ -233,7 +233,8 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 | CD to EC2 and the Lambda | Stage 1 | M3, PRs 13 and 15 |
 | Clean-instance pipeline: clone, install uv, Docker, AWS CLI, `unzip`, `zip` (only if missing); write `.env` files from secrets; copy and enable the units; Postgres with `--restart unless-stopped`; health check | Stage 1 | M3, PR 13 |
 | Units with `After=docker.service`, `Restart=on-failure`, `RestartSec=5`; boot-safe health check | Stage 1 | M3, PR 13 |
-| Real SQS + DLQ, SES | Stage 1 / early | M3, PR 14 |
+| Real SQS queues + DLQ | Stage 1 / early | M3, PR 13 (created by hand) |
+| SES | Stage 1 / early | M3, PR 14 |
 
 ## Cut first if time runs out (in this order)
 

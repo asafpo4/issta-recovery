@@ -40,11 +40,11 @@ def top_level_block(text: str, key: str) -> str:
 # ---------- triggers ----------
 
 
-def test_the_workflow_runs_on_push_to_main_and_on_the_test_branch(text):
+def test_the_workflow_runs_only_on_push_to_main(text):
     on = top_level_block(text, "on")
     assert re.findall(r"^\s+(\w+):$", on, re.MULTILINE) == ["push"]
     branches = re.search(r"branches: \[(.*)\]", on)
-    assert branches and [b.strip() for b in branches.group(1).split(",")] == ["main", "m3-cd"]
+    assert branches and [b.strip() for b in branches.group(1).split(",")] == ["main"]
 
 
 @pytest.mark.parametrize("trigger", ["pull_request", "pull_request_target", "workflow_run", "workflow_dispatch", "schedule"])

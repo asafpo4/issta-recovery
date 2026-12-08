@@ -814,3 +814,14 @@ Fill in "pass" or "fail" and a short note. No addresses, IDs or keys.
 | Block 9: Bedrock | pass | 07-12-2026 | Nova Pro answered OK using the instance role |
 | Block 9: SQS (partial) | pass | 07-12-2026 | All three names answered NonExistentQueue, including the name outside the policy. IAM simulation: allowed for asaf-issta-jobs, implicitDeny for the other name. Full test in PR 14 |
 | Block 10: SES send | pass | 07-12-2026 | Mail sent from the instance with the role and received |
+
+## Results (PR 13)
+
+Filled in on 08-12-2026, on the real instance. No addresses, IDs or links.
+
+| Check | Result | Date | Note |
+|---|---|---|---|
+| First deploy on a clean instance | pass | 08-12-2026 | The `deploy` workflow run was green |
+| Re-run of the deploy | pass | 08-12-2026 | Green; the data was kept |
+| Stop and start of the instance | pass | 08-12-2026 | Everything came up by itself |
+| Demo cancellation | pass | 08-12-2026 | One cancelled flight gave two offered cases; a Nova Pro call is visible in Langfuse |
