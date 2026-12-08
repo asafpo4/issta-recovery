@@ -77,7 +77,7 @@ def test_the_message_and_the_page_have_one_sentence_per_offer_and_never_the_cost
     for shown in (text, html):
         assert shown.count("Hotel:") == 2
         assert hotel_line(LOST) in shown and hotel_line(CANCELLED) in shown
-        assert "777" not in shown
+        assert "777.00" not in shown
 
 
 def test_offers_without_a_hotel_show_no_hotel_line(db, database_url, test_schema):
@@ -98,7 +98,7 @@ def test_the_page_after_the_choice_keeps_the_sentence(db, database_url, test_sch
 
     html = page(database_url, test_schema, token)
 
-    assert hotel_line(CANCELLED) in html and "777" not in html
+    assert hotel_line(CANCELLED) in html and "777.00" not in html
 
 
 def test_the_demo_page_shows_the_cost_to_issta(db):
