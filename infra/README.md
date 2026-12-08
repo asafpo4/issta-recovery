@@ -409,7 +409,7 @@ ssh -i ~/.ssh/asaf-issta-key.pem ubuntu@"$(aws ec2 describe-addresses --filters 
 
 **Creates:** one inbound rule on `asaf-ragflow-sg`. **Cost:** the rule $0; the t3.xlarge about $0.17 per hour while running.
 
-> The RAGFlow instance must be started **by 13-12-2026**, or the course may terminate it.
+> The RAGFlow instance was last stopped on 07-12-2026: start it again **by 22-12-2026**, or the course may terminate it. Each stop starts a new 15 days.
 >
 > It holds other files of yours. Change nothing else on it. **Never** run the tutorial's `docker compose down -v`: it deletes the data.
 
@@ -1148,6 +1148,128 @@ Do not run `cat` or `grep` on the `.env` file: it would print the keys.
 
 ---
 
+## Block 22: the law dataset and the API key in RAGFlow (PR 16)
+
+**Creates:** one dataset, `asaf-issta-law`, and one API key. **Cost:** the t3.xlarge about $0.17 per hour while it runs; the embeddings are a fraction of a cent. **Needs:** PR 16 merged. *(own)*
+
+Your other datasets and the model settings stay as they are. **Open, change or delete nothing else.** If a screen differs from what is written here, stop and tell me.
+
+### 22.1 Make the law files
+
+1. **Laptop** (replace `<windows-user>`). → One line that says 7 files were written.
+
+```bash
+cd ~/issta-project/services/agent-service
+```
+
+```bash
+python3 scripts/make_law_files.py /mnt/c/Users/<windows-user>/Downloads/asaf-issta-law
+```
+
+2. Open one file in Windows. → Its first line starts with `SECTION`.
+
+The texts are short paraphrases of the law, not the official wording. Check them against the law before the upload.
+
+### 22.2 Start RAGFlow and open the tunnel
+
+1. **Console**: start the RAGFlow instance (block 6.1). → **Running**, status check passed.
+2. Copy its **public** address (new at each start) and note its **private** address (**Private IPv4 addresses**). → Both are on the instance page. Keep them out of the repository.
+3. **Laptop** (replace both placeholders). → A shell on the RAGFlow machine. If it is refused, see block 6.2, "When your home address changes".
+
+```bash
+ssh -i <your-ragflow-key> -L 8080:localhost:80 ubuntu@<ragflow-public-ip>
+```
+
+4. In that shell, wait two minutes, then `docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'`. → The containers are up; one shows `->80`, one `9380->9380`. No containers: block 6.2.
+5. **Browser**: `http://localhost:8080`. → The RAGFlow login page. Keep the terminal open.
+
+### 22.3 The dataset
+
+1. Log in. → The home page.
+2. **Dataset** → **Create dataset**, name `asaf-issta-law` → confirm. → The new, empty dataset opens.
+3. **Configuration**: **Chunking method** **One**; **Embedding model**: the one you already use → **Save**. → A "saved" message.
+4. **Add file** → upload the 7 files from `Downloads\asaf-issta-law`. → 7 rows.
+5. Select the 7 rows → **Parse**. Wait. → Each row shows success, with 1 chunk.
+6. Open each file. → One chunk, and it starts with the `SECTION ...:` line, with the text on the next line.
+7. **Retrieval testing**, question `compensation owed after an airline cancellation`. → At least one chunk is returned.
+8. Look at the address bar of the dataset page. → It holds the dataset ID, a long code. You need it in block 23.
+
+If step 6 shows the header joined to the text, or missing: stop.
+
+### 22.4 The API key
+
+1. Your avatar → **API**. → The API page. Do not delete an existing key.
+2. **Create new key**. → A new key is listed.
+3. Keep this tab open and go to block 23: copy the key straight into GitHub. Never into a file, a chat or a terminal.
+
+The key reaches your **whole** RAGFlow account. Delete it after the review.
+
+**Undo:** delete the new key, then delete the dataset `asaf-issta-law` only.
+
+---
+
+## Block 23: the three GitHub secrets and a new deploy (PR 16)
+
+**Creates:** three GitHub secrets. **Cost:** $0. **Needs:** block 22, and the app instance running. *(own)*
+
+**Where:** GitHub → the repository → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**.
+
+1. `RAGFLOW_URL` = `http://<ragflow-private-ip>:9380` (the **private** address, no slash at the end). → Listed.
+2. `RAGFLOW_API_KEY` = the key of block 22.4. → Listed. Then clear the clipboard (`printf '' | clip.exe`).
+3. `RAGFLOW_DATASET_ID` = the ID of block 22.3. → Listed.
+4. **Actions** → **deploy** → the newest run → **Re-run all jobs**. → The run is green.
+
+Set all three or none: a partial set stops the deploy before anything changes. The private address stays the same after a stop and start, so you set it once.
+
+**Undo:** delete the three secrets and re-run the deploy. Every case then gets the fixed template.
+
+---
+
+## Block 24: prove the explanation, then stop RAGFlow (PR 16)
+
+**Creates:** nothing. **Cost:** cents. **Needs:** block 23 green, both instances running. *(own)*
+
+### 24.1 What RAGFlow returns
+
+**Instance** (`asaf-issta-app`). → 8 lines, one per case situation, each with at least one section. No key and no address is printed.
+
+```bash
+cd /home/ubuntu/issta/services/agent-service
+```
+
+```bash
+.venv/bin/python -m scripts.check_rag
+```
+
+An error, or a line with no section: stop.
+
+### 24.2 A real explanation
+
+1. **Browser**: the demo page → **Cancel** a flight with no case yet, **not 9001**. → New cases, with offers within a minute or two.
+2. **Instance**. → A line with `model=1` or more, `template=0` and `rag=ragflow`.
+
+```bash
+sudo journalctl -u asaf-issta-agent --since "10 min ago" | grep -E "explanations:|law search"
+```
+
+3. **Langfuse** → the newest trace → `plan_explanations`. → `rag: ragflow`, `with_passages` 1 or more.
+4. Open the offer link of a new case. → "About your rights" with `(section ...)`, and **without** the sentence "The amounts and flights in this message were calculated by Issta's system from your booking" (that sentence is the fixed template).
+
+`template=1` with `rejected={...}`: the code refused the model's text. Cancel another flight.
+
+### 24.3 The counter-test: RAGFlow stopped
+
+1. **Console**: stop the RAGFlow instance. → **Stopped**. The tunnel closes.
+2. **Browser**: cancel another flight. → Offers arrive as before.
+3. **Instance**, the command of 24.2 step 2. → `law search stopped: timeout` and `rag=error`, with `model=0`.
+
+### 24.4 End
+
+1. Check that RAGFlow is **Stopped**. → It is billed only for its disk.
+2. Stop the app instance (block 11; its RAGFlow command is not needed). → `stopped`.
+
+---
+
 ## Results (PR 11)
 
 Fill in "pass" or "fail" and a short note. No addresses, IDs or keys.
@@ -1174,8 +1296,9 @@ Filled in on 08-12-2026, on the real instance. No addresses, IDs or links.
 
 ## Results (PR 15)
 
-Filled in on 08-12-2026, from the Lambda console test. No addresses, IDs or keys.
+Filled in on 08-12-2026, from the Lambda console tests. No addresses, IDs or keys.
 
 | Check | Result | Date | Note |
 |---|---|---|---|
 | Block 18.4: data.gov.il from Lambda | pass | 08-12-2026 | The test answered "trips-service is not reachable": the feed was read first, then the post failed as expected while port 8000 was closed |
+| Block 19: the watcher end to end | pass | 08-12-2026 | The run reached trips-service: 150 rows, no disruption |

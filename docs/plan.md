@@ -215,7 +215,7 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 
 **Expected AWS cost, 09-12 to 15-12** (7 days; t3.medium on ~30h, RAGFlow t3.xlarge on ~10h at ~$0.17/h): Elastic IP ~$0.85, t3.medium disk ~$0.55, t3.medium ~$1.25, RAGFlow ~$1.70, Bedrock (M2 + M3), SQS, SES, Lambda: cents. **Total about $5.** The RAGFlow disk is already billed today, so it adds nothing new.
 
-**15-day rule**: RAGFlow was stopped 29-11, so it must start by 13-12. PR 11 starts it on 09-12.
+**15-day rule**: RAGFlow was last started and stopped on 07-12, so it must start again by 22-12.
 
 ---
 
@@ -267,7 +267,7 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 | data.gov.il blocks AWS addresses | Found on 09-12 (PR 11). Fallback: the demo uses the airline simulator (already the plan); say so in the spec |
 | Local works, AWS does not (permissions, network, `.env`) | AWS move first in M3; the 13-12 to 14-12 buffer |
 | Real SQS behaves differently from moto | Manual DLQ test in PR 14 |
-| RAGFlow 15-day rule | Started on 09-12 in PR 11 |
+| RAGFlow 15-day rule | Last started and stopped on 07-12; start again by 22-12 |
 
 ## Approvals needed from you
 
