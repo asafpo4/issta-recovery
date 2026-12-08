@@ -60,3 +60,13 @@ jobs:
         run: uv sync --locked
       - name: Run tests
         run: uv run pytest
+
+  # The scripts that run on the instance: syntax and common shell mistakes. shellcheck is already on the runner.
+  check-deploy-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the syntax
+        run: for f in deploy/*.sh; do bash -n "$f"; done
+      - name: Run shellcheck
+        run: shellcheck deploy/*.sh

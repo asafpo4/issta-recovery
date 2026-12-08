@@ -9,7 +9,7 @@ User=ubuntu
 # The service reads its .env from this folder by itself.
 WorkingDirectory=/home/ubuntu/issta/services/agent-service
 ExecStart=/home/ubuntu/issta/services/agent-service/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8002
-# At boot Postgres may not be ready yet: the service then fails and is started again.
+# If the service stops with an error, it is started again.
 Restart=on-failure
 RestartSec=5
 
