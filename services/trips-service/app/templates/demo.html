@@ -7,7 +7,7 @@
   pre { white-space: pre-wrap; margin: 0; font-family: inherit; }
 {% endblock %}
 {% block body %}
-<h1>Demo (local only)</h1>
+<h1>Demo{% if local %} (local only){% endif %}</h1>
 
 <h2>Flights with active bookings</h2>
 <table>
@@ -21,6 +21,7 @@
     <td class="passengers">{{ f.passengers }}</td>
     <td>
       <form method="post" action="/demo/cancel">
+        {% if form_token %}<input type="hidden" name="form_token" value="{{ form_token }}">{% endif %}
         <input type="hidden" name="flight_id" value="{{ f.id }}">
         <button type="submit">Cancel</button>
         {% for minutes, label in time_changes.items() %}
@@ -39,11 +40,13 @@ Flights that already left are not shown: a traveler abroad is handled in M2.</p>
 
 <h2>Timers</h2>
 <form method="post" action="/demo/timers">
+  {% if form_token %}<input type="hidden" name="form_token" value="{{ form_token }}">{% endif %}
   {% for minutes, label in timer_shifts.items() %}
   <button type="submit" name="shift" value="{{ minutes }}">{{ label }}</button>
   {% endfor %}
 </form>
-<p class="muted">They affect all local cases: every case that is due, and every choice that is waiting.</p>
+<p class="muted">They affect all {% if local %}local {% endif %}cases: every case that is due, and every choice that is waiting.
+{% if not local %}<br>The supplier ignores the moved clock here: seats stay held until their real expiry time.{% endif %}</p>
 
 <h2>Cases</h2>
 <table>

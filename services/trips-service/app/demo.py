@@ -1,17 +1,23 @@
 """The demo page (step 5.5): GET /demo shows the flights and the cases, POST /demo/cancel cancels a flight.
 
-LOCAL ONLY. Under any APP_ENV other than "local" both routes answer 404 and do nothing. The page shows the
-offer tokens (they are secrets), so it must never be reachable from outside: under local the service
-listens on 127.0.0.1 only (scripts/dev.sh passes --host 127.0.0.1), and this file refuses everything else.
-(The 127.0.0.1 rule in config.py only checks the OUTGOING addresses, so it is not what protects this page.)
+WHO MAY USE IT. The page shows the offer tokens (they are secrets), so it is protected:
+- APP_ENV=local: open, because the service listens on 127.0.0.1 only (scripts/dev.sh passes --host 127.0.0.1).
+  (The 127.0.0.1 rule in config.py only checks the OUTGOING addresses, so it is not what protects this page.)
+- anywhere else without DEMO_KEY: every route answers 404 and does nothing.
+- anywhere else with DEMO_KEY: the browser asks for a password (HTTP Basic, any user name), and every button
+  also sends a form token. The token is needed because the browser adds a saved password to a form posted by
+  ANOTHER site too, and over plain http it sends no Sec-Fetch-Site header to tell the two apart.
 
 The timer buttons (POST /demo/timers, step 10.5) run the choice retries and the timers at now, +11 minutes or +25
-hours. They affect every case: the demo is one local database.
+hours. They affect every case: the demo is one database.
 
 The cancel acts like the airline: it asks suppliers-sim to cancel the flight, and suppliers-sim then sends
 the CNL webhook back to this service. Nothing is cancelled by writing to our own tables here.
 """
 
+import base64
+import hashlib
+import hmac
 import logging
 import uuid
 from datetime import date, datetime, timedelta
@@ -51,11 +57,15 @@ TIMER_SHIFTS = {0: "Run timers now", 11: "Run timers as 11 minutes later", 1500:
 
 NOT_HERE = Page(404, "message.html", {"title": "Page not found", "text": "There is nothing here."})
 FORBIDDEN = Page(403, "message.html", {"title": "Refused", "text": "This request came from another site."})
+LOGIN = Page(401, "message.html", {"title": "Password needed", "text": "This page needs the demo password."})
 FAILED = Page(
     502,
     "message.html",
     {"title": "Request failed", "text": "The request was not sent. Check that the services are running.", "back": "/demo"},
 )
+
+# Asks the browser for the password. The page headers are kept: this answer is never cached either.
+PASSWORD_HEADERS = {**PAGE_HEADERS, "WWW-Authenticate": 'Basic realm="demo", charset="UTF-8"'}
 
 # The flights the demo can cancel: future outbound legs that are still confirmed, on ACTIVE bookings.
 # The cancel button uses this same query, so a flight that is not in the table cannot be cancelled.
@@ -223,21 +233,76 @@ def load_demo(conn: psycopg.Connection, now: datetime) -> dict:
         }
         for case_id, status, booking_id, token, flight_number in case_rows
     ]
-    return {"flights": flights, "cases": cases, "time_changes": TIME_CHANGES, "timer_shifts": TIMER_SHIFTS}
+    return {
+        "flights": flights,
+        "cases": cases,
+        "time_changes": TIME_CHANGES,
+        "timer_shifts": TIMER_SHIFTS,
+        "local": _is_local(),
+        "form_token": form_token(),
+    }
 
 
 def _is_local() -> bool:
     return get_settings().app_env == "local"
 
 
+def _basic_password(header: str) -> bytes | None:
+    """The password of an "Authorization: Basic ..." header, or None when the header is not one."""
+    scheme, _, encoded = header.partition(" ")
+    if scheme.lower() != "basic":
+        return None
+    try:
+        _, colon, password = base64.b64decode(encoded, validate=True).partition(b":")
+    except ValueError:
+        return None
+    return password if colon else None
+
+
+def check_demo_access(request: Request) -> HTMLResponse | None:
+    """None = go on. Otherwise the answer to send instead. Nothing about the password is ever logged."""
+    if _is_local():
+        return None
+    key = get_settings().demo_key
+    if key is None:
+        return render_page(NOT_HERE)
+    password = _basic_password(request.headers.get("authorization", ""))
+    # compare_digest takes the same time for every wrong value, so the key cannot be guessed from timing.
+    if password is None or not hmac.compare_digest(password, key.get_secret_value().encode()):
+        response = render_page(LOGIN)
+        response.headers.update(PASSWORD_HEADERS)
+        return response
+    return None
+
+
+def form_token() -> str | None:
+    """The hidden value of every demo form outside local: only a page that we served knows it.
+    It is derived from DEMO_KEY, so it needs no storage and survives a restart. None under local."""
+    key = get_settings().demo_key
+    if _is_local() or key is None:
+        return None
+    return hmac.new(key.get_secret_value().encode(), b"demo-form", hashlib.sha256).hexdigest()
+
+
+def _has_form_token(body: bytes) -> bool:
+    expected = form_token()
+    if expected is None:
+        return True  # local: no token
+    values = parse_qs(body.decode("utf-8", errors="replace")).get("form_token", [])
+    # Compared as bytes: compare_digest refuses text that is not ASCII.
+    return len(values) == 1 and hmac.compare_digest(values[0].encode(), expected.encode())
+
+
 @router.get("/demo", response_class=HTMLResponse)
 def demo_page(
+    request: Request,
     conn: psycopg.Connection = Depends(get_db),
     now: datetime = Depends(get_now),
     client: httpx2.Client = Depends(get_demo_client),
 ):
-    if not _is_local():
-        return render_page(NOT_HERE)
+    refused = check_demo_access(request)
+    if refused is not None:
+        return refused
     context = load_demo(conn, now)
     add_reservations(context["cases"], client)
     return render_page(Page(200, "demo.html", context))
@@ -333,13 +398,16 @@ async def demo_timers(
     suppliers: httpx2.Client = Depends(get_demo_client),
     agent: httpx2.Client = Depends(get_agent_client),
 ):
-    """Run the timers as if it were now + the chosen shift. Local only, same-site only, three values only."""
-    if not _is_local():
-        return render_page(NOT_HERE)  # nothing is read, nothing runs
+    """Run the timers as if it were now + the chosen shift. Protected, same-site only, three values only."""
+    denied = check_demo_access(request)
+    if denied is not None:
+        return denied  # nothing is read, nothing runs
     site = request.headers.get("sec-fetch-site")
     if site is not None and site != "same-origin":
         return render_page(FORBIDDEN)
     body = await read_form(request)
+    if body is not None and not _has_form_token(body):
+        return render_page(FORBIDDEN)
     shift = None if body is None else parse_shift(body)
     if shift is None:
         return render_page(NOT_HERE)
@@ -354,14 +422,17 @@ async def demo_timers(
 
 async def _act(request: Request, conn, now: datetime, client: httpx2.Client, *, time_change: bool):
     """The two buttons: the same checks, then the airline call."""
-    if not _is_local():
-        return render_page(NOT_HERE)  # nothing is read, nothing is sent
+    denied = check_demo_access(request)
+    if denied is not None:
+        return denied  # nothing is read, nothing is sent
     # A page of another site could post a form to this address. Browsers say where the request came from.
     # curl sends no such header, so a missing header is allowed.
     site = request.headers.get("sec-fetch-site")
     if site is not None and site != "same-origin":
         return render_page(FORBIDDEN)
     body = await read_form(request)
+    if body is not None and not _has_form_token(body):
+        return render_page(FORBIDDEN)
     flight_id = None if body is None else parse_id_field(body, "flight_id")
     minutes = parse_minutes(body) if time_change and body is not None else None
     if flight_id is None or (time_change and minutes is None):
