@@ -227,7 +227,7 @@ def test_every_booking_has_two_segments_and_the_cap_holds(db, table):
     seed(db, table, NOW, SeedParams(cap=60))
     assert count(db, "segment") == 2 * count(db, "booking")
     assert 0 < db.execute("SELECT sum(passenger_count) FROM booking").fetchone()[0] <= 60
-    _, active, _ = read_state(db, NOW)
+    _, active, _, _ = read_state(db, NOW)
     assert active == db.execute("SELECT sum(passenger_count) FROM booking").fetchone()[0]
 
 

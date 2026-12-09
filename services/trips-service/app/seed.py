@@ -8,6 +8,7 @@ write_bookings() stores it, one transaction per outbound flight.
 
 import argparse
 import dataclasses
+import logging
 import math
 import random
 from dataclasses import dataclass
@@ -43,6 +44,8 @@ LAST_NAMES = ["Levi", "Cohen", "Mizrahi", "Peretz", "Katz", "Avraham", "Dahan", 
 
 FlightKey = tuple[str, str, datetime]  # flight number, direction, scheduled time
 
+logger = logging.getLogger(__name__)
+
 
 def flight_key(flight: DatedFlight) -> FlightKey:
     return (flight.flight_number, flight.direction, flight.scheduled_time)
@@ -72,6 +75,8 @@ class SeedResult:
     bookings: int
     passengers: int
     blocks_sent: int = 0  # seat blocks accepted by suppliers-sim
+    repaired: int = 0  # old bookings that got the verified address (repair_verified_coverage)
+    uncovered: int = 0  # future flights left without it: every booking of theirs has a case
 
 
 Edge = tuple[int, FlightKey | None, FlightKey | None]  # booking key, outbound, return; None = needs no cover
@@ -263,8 +268,26 @@ def send_blocks(
     return response.json()["received"]
 
 
-def read_state(conn: psycopg.Connection, now: datetime):
-    """What the database already holds: seeded flights, active passengers, load per flight."""
+# The bookings that count for the verified address: ACTIVE, on a segment that is not cancelled, on a future flight
+# that has no disruption yet (a disrupted flight can never be cancelled again, so it needs no cover).
+LIVE_SEGMENTS = """
+    FROM segment s
+    JOIN booking b ON b.id = s.booking_id AND b.status = 'ACTIVE'
+    JOIN flight f ON f.id = s.flight_id
+    WHERE s.status <> 'cancelled' AND f.scheduled_time > %s
+      AND NOT EXISTS (SELECT 1 FROM disruption d WHERE d.flight_id = f.id)
+"""
+
+
+def _same_address(verified_email: str) -> str:
+    """The form compared in SQL: lower(trim(email)), the same rule as app/email.py."""
+    return verified_email.strip().lower()
+
+
+def read_state(conn: psycopg.Connection, now: datetime, verified_email: str | None = None):
+    """What the database already holds: seeded flights, active passengers, load per flight, covered flights.
+
+    covered: the future flights that already have a live booking with the verified address (empty without one)."""
     seeded = {
         (number, direction, when)
         for number, direction, when in conn.execute(
@@ -282,7 +305,18 @@ def read_state(conn: psycopg.Connection, now: datetime):
         (now,),
     ).fetchone()[0]
     load = sold_per_flight(conn)
-    return seeded, int(active), load
+    covered: set[FlightKey] = set()
+    if verified_email:
+        covered = {
+            (number, direction, when)
+            for number, direction, when in conn.execute(
+                "SELECT DISTINCT f.flight_number, f.direction, f.scheduled_time "
+                + LIVE_SEGMENTS
+                + " AND lower(trim(b.traveler_email)) = %s",
+                (now, _same_address(verified_email)),
+            )
+        }
+    return seeded, int(active), load, covered
 
 
 def _flight_id(conn: psycopg.Connection, flight: DatedFlight) -> int:
@@ -342,6 +376,59 @@ def write_bookings(conn: psycopg.Connection, plan: list[PlannedBooking], now: da
     return SeedResult(flights, bookings, passengers)
 
 
+def repair_verified_coverage(conn: psycopg.Connection, now: datetime, verified_email: str | None) -> tuple[int, int]:
+    """Give the verified address to old bookings, so every future flight with a booking has one. (changed, skipped).
+
+    Only a booking with no case is a candidate, so a traveler who got a notification is never touched. Add-only:
+    no address is taken away. skipped = future flights still without it, because every booking of theirs has a
+    case. Same data, same answer (pick_cover), and a second run finds nothing to do. Logs counts, never an address.
+    """
+    if not verified_email:
+        logger.info("repair: skipped, no verified address is set")
+        return 0, 0
+    mine = _same_address(verified_email)
+    conn.commit()  # end any open read, so the changes below are one transaction
+    with conn.transaction():
+        rows = conn.execute(
+            """
+            SELECT b.id, f.flight_number, f.direction, f.scheduled_time,
+                   EXISTS (SELECT 1 FROM case_ c WHERE c.booking_id = b.id),
+                   lower(trim(b.traveler_email)) = %s
+            """
+            + LIVE_SEGMENTS,
+            (mine, now),
+        ).fetchall()
+        needs: set[FlightKey] = set()
+        covered: set[FlightKey] = set()
+        legs: dict[int, list[FlightKey]] = {}
+        for booking_id, number, direction, when, has_case, is_mine in rows:
+            key = (number, direction, when)
+            needs.add(key)
+            if is_mine:
+                covered.add(key)
+            elif not has_case:
+                legs.setdefault(booking_id, []).append(key)
+        edges = [(i, *(sorted(keys, key=lambda k: (k[2], k[0], k[1])) + [None, None])[:2]) for i, keys in legs.items()]
+        picked = sorted(pick_cover(edges, covered))
+        changed = 0
+        if picked:
+            # The same test again in the UPDATE: a case may have opened since the read.
+            changed = conn.execute(
+                "UPDATE booking SET traveler_email = %s WHERE id = ANY(%s) "
+                "AND NOT EXISTS (SELECT 1 FROM case_ c WHERE c.booking_id = booking.id)",
+                (verified_email, picked),
+            ).rowcount
+        for booking_id in picked:
+            covered.update(legs[booking_id])
+    skipped = len(needs - covered)
+    logger.info(
+        "repair: %d bookings got the verified address, %d flights left uncovered (all their bookings have cases)",
+        changed,
+        skipped,
+    )
+    return changed, skipped
+
+
 def seed(
     conn: psycopg.Connection,
     table: WeeklyTable,
@@ -350,10 +437,14 @@ def seed(
     supplier_url: str,
     client: httpx2.Client,
 ) -> SeedResult:
-    seeded, active, load = read_state(conn, now)
-    plan = plan_bookings(table, now, params, seeded, max(params.cap - active, 0), load)
-    written = write_bookings(conn, plan, now)  # first the bookings, then the blocks
+    seeded, active, load, covered = read_state(conn, now, params.verified_email)
+    plan = plan_bookings(table, now, params, seeded, max(params.cap - active, 0), load, covered)
+    written = write_bookings(conn, plan, now)  # first the bookings, then the repair, then the blocks
     conn.commit()  # a new read, so the sold counts include what was just written
+    # The repair has its own transaction and comes before the supplier step: a supplier failure cannot stop it.
+    repaired, uncovered = repair_verified_coverage(conn, now, params.verified_email)
+    written = dataclasses.replace(written, repaired=repaired, uncovered=uncovered)
+    conn.commit()
     sent = send_blocks(
         all_flights_in_horizon(table, now, params.horizon_days),
         sold_per_flight(conn),
@@ -370,6 +461,7 @@ def main() -> None:
     parser.add_argument("--random-seed", type=int, default=42)
     parser.add_argument("--fixture", default=str(SERVICE_DIR / "fixtures" / "flights.json"))
     args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(message)s")  # the repair line goes to the journal
 
     params = SeedParams(
         horizon_days=args.horizon_days,
