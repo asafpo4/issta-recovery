@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
-# The smoke test of a deploy (step 18.6). Runs ON the instance, against 127.0.0.1 only. Usage: smoke_test.sh
+# The smoke test of a deploy (steps 18.6 and 18.7). Runs ON the instance, against 127.0.0.1 only. Usage: smoke_test.sh
 #
+# WHAT IT PROVES: the chain webhook -> trips-service -> queue -> agent-service -> trips-service -> notification
+# works after a deploy. It does NOT prove the allocation or the law explanation: the evals do that.
+# The smoke flight is about 300 days ahead, so its year (2027) has no legal amounts, the agent gives the case no
+# offers, and the case ends as CONTACT. That is a good end state here: the chain worked. Do not add 2027 to
+# amounts.csv for this.
+#
+# 0. Wait up to 30 seconds for trips-service to answer its health check (the services were just restarted).
 # 1. Remove the smoke data of an earlier crash, if any.
 # 2. Create one SMK flight with one booking (trips-service/app/smoke.py).
 # 3. Send the cancellation (CNL) to the webhook of trips-service, as suppliers-sim does. It must answer 202.
@@ -18,6 +25,8 @@ PYTHON=${SMOKE_PYTHON:-$TRIPS_DIR/.venv/bin/python}
 URL=http://127.0.0.1:8000/webhooks/airline
 LIMIT=${SMOKE_LIMIT:-90}
 INTERVAL=${SMOKE_INTERVAL:-2}
+HEALTH_LIMIT=${SMOKE_HEALTH_LIMIT:-30}
+HEALTH_URL=http://127.0.0.1:8000/health
 
 fail() {
   echo "smoke: FAIL $*"
@@ -35,6 +44,12 @@ smoke() {
 [ -r "$TRIPS_DIR/.env" ] || fail "the .env file of trips-service was not found"
 key=$(grep -m1 '^WEBHOOK_KEY=' "$TRIPS_DIR/.env" | cut -d= -f2-) || true
 [ -n "$key" ] || fail "WEBHOOK_KEY is not set in the .env file of trips-service"
+
+# The services were just restarted by the deploy. wait_for_health.sh prints its own line; it is hidden here,
+# and one clear line of this script takes its place.
+bash "$(dirname "${BASH_SOURCE[0]}")/wait_for_health.sh" "$HEALTH_URL" "$HEALTH_LIMIT" 2> /dev/null ||
+  fail "trips-service did not answer its health check within $HEALTH_LIMIT seconds"
+echo "smoke: trips-service is answering"
 
 # From here on something can be left in the database, so the cleanup runs on every way out.
 # It keeps the exit status, and turns a success into a failure when the cleanup itself did not work.

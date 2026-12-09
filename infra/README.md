@@ -1272,6 +1272,46 @@ sudo journalctl -u asaf-issta-agent --since "10 min ago" | grep -E "explanations
 
 ---
 
+## Block 25: the smoke test of every deploy (own, PR 18)
+
+**Purpose:** after every deploy, prove that the chain works on the instance. **Creates:** nothing that stays (one test flight, removed at the end). **Cost:** $0: no model call, no email. **Needs:** the app instance running. *(own)*
+
+**What the step does.** The `deploy` workflow has a second step, **Run the smoke test on the instance**, after the deploy step. It connects with the same SSH secret and options, and runs `deploy/smoke_test.sh` on the instance. No new secret: the script reads its keys from the `.env` files on the instance, and only lines that start with `smoke:` reach the public log.
+
+1. It waits up to 30 seconds for trips-service to answer `http://127.0.0.1:8000/health` (the services were just restarted).
+2. It removes smoke data left by an earlier crash, then creates one flight `SMK001` about 300 days ahead, with one booking for `smoke@example.invalid`.
+3. It sends a cancellation (CNL) to `http://127.0.0.1:8000/webhooks/airline`, as the airline simulator does. Expected answer: **202**.
+4. It waits up to 90 seconds until the case is `OFFERED` or `CONTACT` and the email status is `SKIPPED`.
+5. It removes the smoke data again, also after a failure or Ctrl+C.
+
+**What it proves, and what it does not.** It proves the chain webhook, trips-service, queue, agent-service, trips-service, notification. It does not prove the allocation or the law explanation: the evals do that. The agent sees the `SMK` prefix, so there is no model call, no seat search and no law search. The flight is in 2027 and `amounts.csv` has only 2026, so the case ends as `CONTACT`. That is a good result here. Do not add 2027 to `amounts.csv` for the smoke test.
+
+**What a red result means.** The deploy run is red, with one line `smoke: FAIL ...` that says which check failed. Nothing is rolled back: the new version stays on the instance. Read the line:
+
+| Line | Meaning |
+|---|---|
+| `trips-service did not answer its health check` | A service did not start. `sudo journalctl -u asaf-issta-trips -n 50` |
+| `the webhook answered N, expected 202` | The key or the service is wrong: check the trips-service log |
+| `the case has no end state` | The job did not finish: check the agent log, and the queue |
+| `the email was X, expected SKIPPED` | **Stop.** Something tried a real email: check `EMAIL_MODE` and `SES_VERIFIED_TO` |
+| `cleanup did not work` | Smoke data may be left: run the script by hand (below), it cleans first |
+
+**Run it by hand on the instance:**
+
+```bash
+bash /home/ubuntu/issta/deploy/smoke_test.sh
+```
+
+**Expected:** lines that start with `smoke:`, the last one `smoke: OK case CONTACT, email SKIPPED`, exit code 0. To only clean: `cd /home/ubuntu/issta/services/trips-service && .venv/bin/python -m app.smoke cleanup` (prints `removed 0` or `removed 1`).
+
+**A failure can leave one message in the queue.** When a run fails before the agent took its job, the cleanup deletes the flight and the job stays in `asaf-issta-jobs`. The agent may fail on it, and then after 3 receives it goes to `asaf-issta-jobs-dlq`. That is expected: check the queue, and delete such a message there as in block 16, **never use Purge**.
+
+**The first real run is the merge of PR 18.** The deploy starts by itself on the merge, so **start the app instance before you merge** (block 11). If it is off, the deploy step fails first and the smoke step does not run.
+
+**Undo:** remove the smoke step from `.github/workflows/deploy.yaml`. The script is harmless on its own.
+
+---
+
 ## Results (PR 11)
 
 Fill in "pass" or "fail" and a short note. No addresses, IDs or keys.
