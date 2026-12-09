@@ -14,6 +14,18 @@ law.required_sections() (code missing_section). These checks look at the meaning
 Both are derived from app/law.py (the sections, the templates, the Situation) and from the law passages of
 app/rules/law_passages.json. Nothing here is new law. These checks find what is clearly wrong; they cannot prove
 that a text is legally right. The wording of the passages against the real law stays a human check.
+
+18.8e: the first version of the phrase tables was too strict. Two real runs of the real model showed harmless true
+sentences flagged: "...as no replacement flight is offered" (the phrase "replacement flight" when none is offered) and
+"a reduced part of the amount paid for the whole ticket" (the phrase "whole ticket" on a return flight). What changed:
+  - with no replacement flights, a NEGATED mention ("no replacement flight", "no alternative flight", "no other flight",
+    with an optional "is/was/are/were offered/available/provided/held") is removed before the phrases are searched.
+    Nothing else is removed, so an affirmative offer after it is still flagged;
+  - "whole ticket" and "entire ticket" are no longer phrases of the return leg (they occur in the correct sentence).
+    The phrases that CLAIM a full refund stay ("full refund", "refund of the whole", which also covers "refund of the
+    whole ticket");
+  - the phrase "compensation wherever a sum is listed" was added to the phrases of a situation with no compensation.
+The tables still find what is clearly wrong; they must not flag a true sentence, or the report hides real problems.
 """
 
 import itertools
@@ -52,10 +64,17 @@ WRONG_WHEN_OWED = (
 # Compensation is NOT owed (no sum is listed): do not promise it.
 WRONG_WHEN_NOT_OWED = (
     "you are entitled to compensation", "you are also entitled to compensation", "you will receive compensation",
-    "compensation is owed to you", "you will be paid compensation",
+    "compensation is owed to you", "you will be paid compensation", "compensation wherever a sum is listed",
 )
+# A negated mention of a flight ("no replacement flight is offered") is true when no flight is offered: it is removed
+# before WRONG_WITHOUT_FLIGHTS is searched. Only the negated phrase and a short "is/was/are/were offered/available/
+# provided/held" after it are removed, nothing else: a missed error is worse than a false alarm, so an affirmative tail
+# ("...and you can choose a new flight instead") stays and is flagged. A confusing text ("You may choose a replacement flight, but no replacement flight is offered") keeps its
+# affirmative first part, so it is still flagged.
+NEGATED_FLIGHT = re.compile(
+    r"\bno (?:replacement|alternative|other|new) flights?\b(?: (?:is|was|are|were) (?:offered|available|provided|held)\b)?")
 # Section 3(b)(2): the outbound flight gives back the whole ticket, the return flight only a reduced part.
-WRONG_ON_RETURN = ("full refund", "refund of your ticket", "refund of the whole", "whole ticket", "entire ticket")
+WRONG_ON_RETURN = ("full refund", "refund of your ticket", "refund of the whole")
 WRONG_ON_OUTBOUND = ("half of the ticket", "half the ticket", "half of your ticket", "reduced refund", "only a reduced part")
 
 
@@ -100,7 +119,9 @@ def explanation_problems(situation: Situation, text: str, passages: list[Passage
         given = {p.section_id for p in passages}
         problems += [f"section_not_given:{s}" for s in cited if s in SECTIONS and s not in given]
     plain = _plain(text)
-    problems += [f"forbidden_phrase:{p}" for p in FORBIDDEN_PHRASES[situation] if p in plain]
+    without_negations = NEGATED_FLIGHT.sub(" ", plain)
+    problems += [f"forbidden_phrase:{p}" for p in FORBIDDEN_PHRASES[situation]
+                 if p in (without_negations if p in WRONG_WITHOUT_FLIGHTS else plain)]
     return problems
 
 
