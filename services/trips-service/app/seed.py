@@ -74,6 +74,38 @@ class SeedResult:
     blocks_sent: int = 0  # seat blocks accepted by suppliers-sim
 
 
+Edge = tuple[int, FlightKey | None, FlightKey | None]  # booking key, outbound, return; None = needs no cover
+
+
+def pick_cover(edges: list[Edge], covered: set[FlightKey]) -> set[int]:
+    """The bookings that get the verified email, so every flight in the edges has one. Pure, no randomness.
+
+    A booking is an edge between its two flights, so one booking can cover both. Greedy: take the open flights
+    in a fixed order (time, number, direction); for each, take the booking that covers most open flights, then
+    adds fewest second emails on a flight that is covered already, then has the lowest booking key.
+    Same input, same answer: every order here is total, and no set is iterated.
+    """
+    covered = set(covered)  # a copy: the caller's set stays as it is
+    by_flight: dict[FlightKey, list[Edge]] = {}
+    for edge in edges:
+        for flight in edge[1:]:
+            if flight is not None:
+                by_flight.setdefault(flight, []).append(edge)
+
+    def best(edge: Edge):
+        others = [flight for flight in edge[1:] if flight is not None]
+        return (-sum(f not in covered for f in others), sum(f in covered for f in others), edge[0])
+
+    picked: set[int] = set()
+    for flight in sorted(by_flight, key=lambda k: (k[2], k[0], k[1])):
+        if flight in covered:
+            continue
+        chosen = min(by_flight[flight], key=best)
+        picked.add(chosen[0])
+        covered.update(f for f in chosen[1:] if f is not None)
+    return picked
+
+
 class SupplierError(Exception):
     """suppliers-sim is unreachable or answered an error."""
 
@@ -117,8 +149,11 @@ def plan_bookings(
     seeded: set[FlightKey],
     passengers_left: int,
     load: dict[FlightKey, int],
+    covered: set[FlightKey] | None = None,
 ) -> list[PlannedBooking]:
-    """Decide the bookings to create. Same inputs and same random seed give the same plan."""
+    """Decide the bookings to create. Same inputs and same random seed give the same plan.
+
+    covered: flights that already have a booking with the verified email (default none)."""
     rng = random.Random(params.random_seed)
     load = dict(load)  # booked passengers per flight; this function adds to its own copy
     ahead, abroad = _candidate_pools(table, now, params, seeded)
@@ -140,8 +175,6 @@ def plan_bookings(
                 first = rng.choice(FIRST_NAMES)
                 last = rng.choice(LAST_NAMES)
                 email = f"{first}.{last}{rng.randint(10, 99)}@example.com".lower()
-                if booked == 0 and params.verified_email:
-                    email = params.verified_email  # one booking per flight
                 plan.append(
                     PlannedBooking(
                         traveler_name=f"{first} {last}",
@@ -156,7 +189,21 @@ def plan_bookings(
                 pool_left -= passengers
                 load[flight_key(flight)] = load.get(flight_key(flight), 0) + passengers
                 load[flight_key(return_flight)] = load.get(flight_key(return_flight), 0) + passengers
+    if params.verified_email:
+        plan = _give_verified_email(plan, now, params.verified_email, covered or set())
     return plan
+
+
+def _give_verified_email(plan, now, verified_email, covered):
+    """Swap the fake email for the verified one on the bookings pick_cover chooses.
+
+    Only a future flight needs cover: a traveler already abroad has a past outbound, so only the return counts."""
+    edges = [
+        (i, *(flight_key(f) if f.scheduled_time > now else None for f in (b.outbound, b.return_flight)))
+        for i, b in enumerate(plan)
+    ]
+    picked = pick_cover(edges, covered)
+    return [dataclasses.replace(b, traveler_email=verified_email) if i in picked else b for i, b in enumerate(plan)]
 
 
 def sold_per_flight(conn: psycopg.Connection) -> dict[FlightKey, int]:
