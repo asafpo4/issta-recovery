@@ -35,8 +35,10 @@ from app.agent import get_agent_client
 from app.config import get_settings
 from app.hotel import LONG_PAST
 from app.internal import get_now
-from app.messages import format_money, format_nis, format_time, route_text
+from app import texts
+from app.messages import format_money, format_nis, format_time
 from app.pages import PAGE_HEADERS, TOKEN_SHAPE, Page, parse_id_field, read_form, render_page
+from app.texts import lang_of, page_url
 from app.timers import retry_choices, run_timers
 from app.webhooks import get_db
 
@@ -55,13 +57,14 @@ TRIPS_ANSWERS = {"accepted", "duplicate", "ignored"}  # what suppliers-sim repor
 # The timer buttons: minutes the clock is moved (0 = now). No other number is accepted from the form.
 TIMER_SHIFTS = {0: "Run timers now", 11: "Run timers as 11 minutes later", 1500: "Run timers as 25 hours later"}
 
-NOT_HERE = Page(404, "message.html", {"title": "Page not found", "text": "There is nothing here."})
-FORBIDDEN = Page(403, "message.html", {"title": "Refused", "text": "This request came from another site."})
-LOGIN = Page(401, "message.html", {"title": "Password needed", "text": "This page needs the demo password."})
+# The texts of these pages are keys (texts.py), so they show in the page's language.
+NOT_HERE = Page(404, "message.html", {"title_key": "demo.not_here.title", "text_key": "demo.not_here.text"})
+FORBIDDEN = Page(403, "message.html", {"title_key": "demo.refused.title", "text_key": "demo.refused.text"})
+LOGIN = Page(401, "message.html", {"title_key": "demo.login.title", "text_key": "demo.login.text"})
 FAILED = Page(
     502,
     "message.html",
-    {"title": "Request failed", "text": "The request was not sent. Check that the services are running.", "back": "/demo"},
+    {"title_key": "demo.failed.title", "text_key": "demo.failed.text", "back": "/demo"},
 )
 
 # Asks the browser for the password. The page headers are kept: this answer is never cached either.
@@ -144,20 +147,21 @@ def _link(token: str | None, base_url: str) -> str | None:
     return f"{base_url.rstrip('/')}/offers/{token}"
 
 
-def list_flights(conn: psycopg.Connection, now: datetime, leg: str = "outbound") -> list[dict]:
+def list_flights(conn: psycopg.Connection, now: datetime, leg: str = "outbound", lang: str = "en") -> list[dict]:
     """One group of the page: the flights with a booking on this leg. leg is "outbound" or "return" (our own
-    constant, never a value from a request)."""
+    constant, never a value from a request). lang is the page's language: the labels and the route follow it."""
     rows = conn.execute(FLIGHTS_QUERY, (leg, now, SCENARIO_FLIGHT[leg], MAX_ROWS)).fetchall()
     return [
         {
             "leg": leg,
-            "leg_label": LEG_LABELS[leg],
+            "leg_label": texts.t("demo.leg." + leg, lang),
+            "show_leg": leg == "return",  # the return rows say which leg they are
             "id": flight_id,
             "flight_number": number,
             "direction": direction,
             "airport_code": airport,
             "scheduled_time": scheduled,
-            "route": route_text(direction, airport),
+            "route": texts.route(direction, airport, lang),
             "departs": format_time(scheduled),
             "days": _days_text(scheduled, now),
             "passengers": passengers,
@@ -208,12 +212,12 @@ def add_reservations(cases: list[dict], client: httpx2.Client) -> None:
             case["hotel"] += ["Reservation not available"] if found is None else found.get(case["booking_id"], [])
 
 
-def load_demo(conn: psycopg.Connection, now: datetime) -> dict:
+def load_demo(conn: psycopg.Connection, now: datetime, lang: str = "en") -> dict:
     """Everything the page shows, read in ONE short read-only transaction (the connection must be idle)."""
     conn.read_only = True
     try:
-        flights = list_flights(conn, now)
-        return_flights = list_flights(conn, now, "return")
+        flights = list_flights(conn, now, lang=lang)
+        return_flights = list_flights(conn, now, "return", lang)
         case_rows = conn.execute(CASES_QUERY, (MAX_ROWS,)).fetchall()
         ids = [row[0] for row in case_rows]
         offers: dict[int, list[str]] = {}
@@ -247,10 +251,11 @@ def load_demo(conn: psycopg.Connection, now: datetime) -> dict:
         "flights": flights,
         "return_flights": return_flights,
         "cases": cases,
-        "time_changes": TIME_CHANGES,
-        "timer_shifts": TIMER_SHIFTS,
+        "time_changes": {minutes: texts.t(f"demo.time.{minutes}", lang) for minutes in TIME_CHANGES},
+        "timer_shifts": {minutes: texts.t(f"demo.timer.{minutes}", lang) for minutes in TIMER_SHIFTS},
         "local": _is_local(),
         "form_token": form_token(),
+        "lang": lang,
     }
 
 
@@ -274,13 +279,14 @@ def check_demo_access(request: Request) -> HTMLResponse | None:
     """None = go on. Otherwise the answer to send instead. Nothing about the password is ever logged."""
     if _is_local():
         return None
+    lang = lang_of(request.query_params.get("lang"))
     key = get_settings().demo_key
     if key is None:
-        return render_page(NOT_HERE)
+        return render_page(NOT_HERE, lang)
     password = _basic_password(request.headers.get("authorization", ""))
     # compare_digest takes the same time for every wrong value, so the key cannot be guessed from timing.
     if password is None or not hmac.compare_digest(password, key.get_secret_value().encode()):
-        response = render_page(LOGIN)
+        response = render_page(LOGIN, lang)
         response.headers.update(PASSWORD_HEADERS)
         return response
     return None
@@ -314,9 +320,11 @@ def demo_page(
     refused = check_demo_access(request)
     if refused is not None:
         return refused
-    context = load_demo(conn, now)
+    lang = lang_of(request.query_params.get("lang"))
+    context = load_demo(conn, now, lang)
     add_reservations(context["cases"], client)
-    return render_page(Page(200, "demo.html", context))
+    context["switch"] = True  # the page has a link to the other language (base.html)
+    return render_page(Page(200, "demo.html", context), lang)
 
 
 class CancelFailed(Exception):
@@ -413,22 +421,23 @@ async def demo_timers(
     denied = check_demo_access(request)
     if denied is not None:
         return denied  # nothing is read, nothing runs
+    lang = lang_of(request.query_params.get("lang"))
     site = request.headers.get("sec-fetch-site")
     if site is not None and site != "same-origin":
-        return render_page(FORBIDDEN)
+        return render_page(FORBIDDEN, lang)
     body = await read_form(request)
     if body is not None and not _has_form_token(body):
-        return render_page(FORBIDDEN)
+        return render_page(FORBIDDEN, lang)
     shift = None if body is None else parse_shift(body)
     if shift is None:
-        return render_page(NOT_HERE)
+        return render_page(NOT_HERE, lang)
     key = get_settings().internal_key.get_secret_value()
     base_url = get_settings().public_base_url
     moment = now + timedelta(minutes=shift)
     refused = await run_in_threadpool(run_timers_at, conn, suppliers, agent, key, moment, base_url, shift)
     if refused is not None:
-        return render_page(refused)
-    return RedirectResponse("/demo", status_code=303, headers=PAGE_HEADERS)
+        return render_page(refused, lang)
+    return RedirectResponse(page_url("/demo", lang), status_code=303, headers=PAGE_HEADERS)
 
 
 async def _act(request: Request, conn, now: datetime, client: httpx2.Client, *, time_change: bool):
@@ -436,24 +445,25 @@ async def _act(request: Request, conn, now: datetime, client: httpx2.Client, *, 
     denied = check_demo_access(request)
     if denied is not None:
         return denied  # nothing is read, nothing is sent
+    lang = lang_of(request.query_params.get("lang"))
     # A page of another site could post a form to this address. Browsers say where the request came from.
     # curl sends no such header, so a missing header is allowed.
     site = request.headers.get("sec-fetch-site")
     if site is not None and site != "same-origin":
-        return render_page(FORBIDDEN)
+        return render_page(FORBIDDEN, lang)
     body = await read_form(request)
     if body is not None and not _has_form_token(body):
-        return render_page(FORBIDDEN)
+        return render_page(FORBIDDEN, lang)
     flight_id = None if body is None else parse_id_field(body, "flight_id")
     minutes = parse_minutes(body) if time_change and body is not None else None
     if flight_id is None or (time_change and minutes is None):
-        return render_page(NOT_HERE)
+        return render_page(NOT_HERE, lang)
     # The blocking calls run in the thread pool, not in the event loop: suppliers-sim calls our webhook
     # while this request waits, and that webhook must be served meanwhile.
     refused = await run_in_threadpool(change_flight, conn, client, flight_id, now, minutes)
     if refused is not None:
-        return render_page(refused)
-    return RedirectResponse("/demo", status_code=303, headers=PAGE_HEADERS)
+        return render_page(refused, lang)
+    return RedirectResponse(page_url("/demo", lang), status_code=303, headers=PAGE_HEADERS)
 
 
 @router.post("/demo/cancel")

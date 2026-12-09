@@ -207,6 +207,18 @@ button.primary { background: var(--accent); color: var(--accent-text); }
 
 .back { margin-block-start: var(--space-5); }
 
+/* Presenter pages (the demo): wide tables scroll sideways on a phone, and a row of buttons wraps. */
+.table-scroll { overflow-x: auto; margin-block: var(--space-4); }
+table { border-collapse: collapse; inline-size: 100%; }
+th, td {
+  border-block-end: 1px solid var(--border);
+  padding: var(--space-2) var(--space-3);
+  text-align: start;
+  vertical-align: top;
+}
+.button-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+pre { white-space: pre-wrap; margin: 0; font: inherit; }
+
 /* The chips of a card: the suggested chip, the held-until chip and the short time-left text. */
 .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .chip-note { color: var(--muted); font-size: 0.875rem; }

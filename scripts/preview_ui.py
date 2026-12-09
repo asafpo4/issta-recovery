@@ -21,6 +21,7 @@ sys.path.insert(0, str(REPO / "services" / "trips-service"))  # so `app` is impo
 
 from app import texts  # noqa: E402
 from app.messages import DELAY_5H_RIGHTS, KEEP_FLIGHT, format_time  # noqa: E402
+from app.messages import format_time  # noqa: E402
 from app.pages import (  # noqa: E402
     ALREADY_CHOSE_OTHER,
     EXPIRED,
@@ -210,6 +211,37 @@ def render_hints(out_dir: Path, lang: str = "en") -> list[Path]:
     return written
 
 
+def demo_samples(lang: str = "en") -> dict[str, tuple[str, dict]]:
+    """Slice 3: the demo page from fixed data (what demo.load_demo gives the template). No database: the labels and
+    routes come from texts.py, the same as the server. The link is relative here, so no external address is shown."""
+    outbound = {"id": 1, "leg": "outbound", "leg_label": texts.t("demo.leg.outbound", lang), "show_leg": False,
+                "flight_number": "6H 801", "route": texts.route("D", "ATH", lang),
+                "departs": format_time(NOW + timedelta(days=3)), "days": "3.0", "passengers": 4}
+    returns = {**outbound, "id": 2, "leg": "return", "leg_label": texts.t("demo.leg.return", lang), "show_leg": True,
+               "flight_number": "6H 802", "route": texts.route("A", "ATH", lang), "days": "7.5"}
+    case = {"id": 7, "status": "OFFERED", "booking_id": 3, "flight_number": "6H 801",
+            "offers": ["ALTERNATIVE 6H 805, hold 11, compensation 1,200.00 NIS"],
+            "notifications": ["Your flight was cancelled. Choose here: /offers/" + TOKEN],
+            "link": f"/offers/{TOKEN}", "hotel": ["flight only"]}
+    time_changes = {minutes: texts.t(f"demo.time.{minutes}", lang) for minutes in (180, 360, 540, -360)}
+    timer_shifts = {minutes: texts.t(f"demo.timer.{minutes}", lang) for minutes in (0, 11, 1500)}
+    context = {"flights": [outbound], "return_flights": [returns], "cases": [case], "time_changes": time_changes,
+               "timer_shifts": timer_shifts, "local": True, "form_token": None, "switch": True}
+    return {"demo": ("demo.html", context)}
+
+
+def render_demo(out_dir: Path, lang: str = "en") -> list[Path]:
+    """Write demo-<lang>.html, the presenter page, from the fixed samples. Returns the written paths."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name, (template, context) in demo_samples(lang).items():
+        path = out_dir / f"{name}-{lang}.html"
+        path.write_text(render(template, {**context, "lang": lang}), encoding="utf-8")
+        written.append(path)
+    return written
+
+
 def render_all(out_dir: Path, lang: str = "en") -> list[Path]:
     """Write <name>-<lang>.html for every sample, in `lang`. Returns the written paths."""
     out_dir = Path(out_dir)
@@ -241,7 +273,7 @@ def main() -> None:
     parser.add_argument("--out", default=str(DEFAULT_OUT))
     args = parser.parse_args()
     for lang in ("en", "he") if args.lang == "both" else (args.lang,):
-        for path in [*render_all(Path(args.out), lang), *render_rights(Path(args.out), lang), *render_hints(Path(args.out), lang)]:
+        for path in [*render_all(Path(args.out), lang), *render_rights(Path(args.out), lang), *render_hints(Path(args.out), lang), *render_demo(Path(args.out), lang)]:
             print(path)
 
 

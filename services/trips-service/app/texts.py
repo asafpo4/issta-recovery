@@ -202,6 +202,77 @@ TEXTS: dict[str, Text] = {
     "rights.delay_next_day": Text(
         DELAY_5H_RIGHTS[2], "אם הטיסה החלופית שנבחרה ממריאה למחרת, מגיעים לך גם לינה והסעה.", review=True
     ),
+    # The demo page (slice 3): presenter only. Its English is the text the page always had (tests pin it).
+    # The labels of demo.py are the constants there; each one has a key here, and a test checks they match.
+    "demo.title": Text("Demo", "הדגמה"),
+    "demo.local_only": Text(" (local only)", " (מקומי בלבד)"),
+    "demo.outbound_heading": Text("Flights with active bookings: outbound", "טיסות עם הזמנות פעילות: הלוך"),
+    "demo.return_heading": Text("Flights with active bookings: return", "טיסות עם הזמנות פעילות: חזור"),
+    "demo.col.flight": Text("Flight", "טיסה"),
+    "demo.col.route": Text("Route", "מסלול"),
+    "demo.col.departs": Text("Departs (Israel time)", "יציאה (שעון ישראל)"),
+    "demo.col.days": Text("Days to departure", "ימים עד היציאה"),
+    "demo.col.passengers": Text("Passengers", "נוסעים"),
+    "demo.no_flights": Text("No flights.", "אין טיסות."),
+    "demo.no_return_flights": Text("No return flights.", "אין טיסות חזור."),
+    "demo.cancel": Text("Cancel", "ביטול"),
+    "demo.leg.outbound": Text("Outbound flight", "טיסת הלוך"),
+    "demo.leg.return": Text("Return flight", "טיסת חזור"),
+    "demo.leg.return_note": Text("Return leg of a round trip", "רגל חזור של נסיעה הלוך ושוב"),
+    "demo.time.180": Text("Delay 3h", "עיכוב של 3 שעות"),
+    "demo.time.360": Text("Delay 6h", "עיכוב של 6 שעות"),
+    "demo.time.540": Text("Delay 9h", "עיכוב של 9 שעות"),
+    "demo.time.-360": Text("Advance 6h", "הקדמה של 6 שעות"),
+    "demo.bands": Text(
+        "Notice bands, by days to departure: 14.0 or more, 7.0 to under 14.0, under 7.0.",
+        "סוגי ההתראה לפי הימים עד היציאה: 14.0 ומעלה, מ-7.0 ועד פחות מ-14.0, פחות מ-7.0.",
+    ),
+    "demo.rounding": Text(
+        "The shown days are rounded down to one decimal.", "הימים המוצגים מעוגלים כלפי מטה לעשירית."
+    ),
+    "demo.left": Text("Flights that already left are not shown.", "טיסות שכבר יצאו אינן מוצגות."),
+    "demo.timers_heading": Text("Timers", "טיימרים"),
+    "demo.timer.0": Text("Run timers now", "הרצת הטיימרים עכשיו"),
+    "demo.timer.11": Text("Run timers as 11 minutes later", "הרצת הטיימרים כאילו עברו 11 דקות"),
+    "demo.timer.1500": Text("Run timers as 25 hours later", "הרצת הטיימרים כאילו עברו 25 שעות"),
+    "demo.timers_note_local": Text(
+        "They affect all local cases: every case that is due, and every choice that is waiting.",
+        "ההשפעה על כל התיקים המקומיים: כל תיק שהגיע מועדו, וכל בחירה שממתינה.",
+    ),
+    "demo.timers_note": Text(
+        "They affect all cases: every case that is due, and every choice that is waiting.",
+        "ההשפעה על כל התיקים: כל תיק שהגיע מועדו, וכל בחירה שממתינה.",
+    ),
+    "demo.timers_supplier": Text(
+        "The supplier ignores the moved clock here: seats stay held until their real expiry time.",
+        "הספק מתעלם מהשעון שהוזז כאן: המקומות נשארים שמורים עד זמן התפוגה האמיתי שלהם.",
+    ),
+    "demo.cases_heading": Text("Cases", "תיקים"),
+    "demo.col.case": Text("Case", "תיק"),
+    "demo.col.status": Text("Status", "סטטוס"),
+    "demo.col.booking": Text("Booking", "הזמנה"),
+    "demo.col.cancelled": Text("Cancelled flight", "הטיסה שבוטלה"),
+    "demo.col.offers": Text("Offers", "הצעות"),
+    "demo.col.notification": Text("Notification", "הודעה"),
+    "demo.col.link": Text("Link", "קישור"),
+    "demo.open_offer": Text("Open offer page", "פתיחת עמוד ההצעה"),
+    "demo.no_cases": Text("No cases.", "אין תיקים."),
+    "demo.notes_english": Text(
+        "The notification texts below are the stored English emails.",
+        "טקסטי ההודעות שלהלן הם המיילים השמורים באנגלית.",
+    ),
+    # The message pages of the demo (login, refusals, failed request).
+    "demo.not_here.title": Text("Page not found", "העמוד לא נמצא"),
+    "demo.not_here.text": Text("There is nothing here.", "אין כאן דבר."),
+    "demo.refused.title": Text("Refused", "הבקשה נדחתה"),
+    "demo.refused.text": Text("This request came from another site.", "הבקשה הגיעה מאתר אחר."),
+    "demo.login.title": Text("Password needed", "נדרשת סיסמה"),
+    "demo.login.text": Text("This page needs the demo password.", "העמוד הזה דורש את סיסמת ההדגמה."),
+    "demo.failed.title": Text("Request failed", "הבקשה נכשלה"),
+    "demo.failed.text": Text(
+        "The request was not sent. Check that the services are running.",
+        "הבקשה לא נשלחה. נא לבדוק שהשירותים פועלים.",
+    ),
     # The error pages (pages.py): the title and the text of each message page.
     "error.not_found.title": Text("Page not found", "העמוד לא נמצא"),
     "error.not_found.text": Text("This link does not lead to an offer.", "הקישור הזה לא מוביל להצעה."),

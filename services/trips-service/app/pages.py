@@ -220,7 +220,7 @@ def render(template: str, context: dict) -> str:
     """
     lang = lang_of(context.get("lang"))
     switch_href = None
-    if context.get("traveler"):
+    if context.get("traveler") or context.get("switch"):  # the demo page has the switch too (slice 3)
         # The same page in the other language, as a query only, so the page never shows its token again.
         # A refused POST page is not a traveler page here (no switch): its form action keeps the language.
         other = "en" if lang == "he" else "he"
