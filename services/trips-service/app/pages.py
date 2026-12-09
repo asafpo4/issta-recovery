@@ -58,11 +58,12 @@ PAGE_QUERY = """
            o.id, o.kind, f.flight_number, f.direction, f.airport_code, f.scheduled_time,
            o.refund_amount, o.compensation_amount, o.expires_at, c.explanation, d.type, d.new_time,
            o.half_compensation, o.hotel, c.hotel_failed,
-           df.flight_number, df.direction, df.scheduled_time
+           df.flight_number, df.direction, df.scheduled_time, s.leg
     FROM case_ c
     JOIN booking b ON b.id = c.booking_id
     JOIN disruption d ON d.id = c.disruption_id
     JOIN flight df ON df.id = d.flight_id
+    LEFT JOIN segment s ON s.booking_id = c.booking_id AND s.flight_id = d.flight_id
     LEFT JOIN offer o ON o.case_id = c.id
     LEFT JOIN flight f ON f.id = o.flight_id
     WHERE c.token = %s
@@ -119,6 +120,26 @@ def _offer_view(row, now: datetime, lang: str = "en") -> dict:
     }
 
 
+def _hebrew_rights(rows: list, delayed: bool) -> str | None:
+    """The fixed Hebrew rights text of the case, from its situation, or None when the English page has no block.
+
+    The situation is the same as agent-service law.situation_of: the leg of the booking's segment on the disrupted
+    flight, whether an alternative was offered, and whether ANY offer has a compensation above 0. The stored
+    explanation is not used: it is English, and may be model text."""
+    if delayed:
+        return texts.rights_text("he", delayed=True)
+    leg = rows[0][22]  # the same on every row of the case
+    if not rows[0][13] or leg is None:
+        return None  # no stored explanation: the English page has no block either; no leg: we do not guess
+    offers = [row for row in rows if row[4] is not None]
+    situation = texts.Situation(
+        leg=leg,
+        has_alternatives=any(row[5] == "ALTERNATIVE" for row in offers),
+        compensation_owed=any(row[11] > 0 for row in offers),
+    )
+    return texts.rights_text("he", situation)
+
+
 def build_page(conn: psycopg.Connection, token: str, now: datetime, lang: str = "en") -> Page:
     """Decide what the page says, in `lang`. Reads only: the connection is set read-only, so a write would fail.
 
@@ -169,6 +190,8 @@ def build_page(conn: psycopg.Connection, token: str, now: datetime, lang: str = 
             "refund": next((o for o in offers if o["kind"] == "REFUND"), None),
             # The rights text of the case, or None. The template escapes it. A delay uses the fixed 7(b) rights.
             "explanation": "\n".join([*DELAY_5H_RIGHTS, KEEP_FLIGHT]) if delayed else rows[0][13],
+            # Hebrew mode shows this fixed text and never the stored explanation. English mode: None, unchanged.
+            "rights_text": _hebrew_rights(rows, delayed) if lang == "he" else None,
             "delayed": delayed,
             "late_by": late_by,
             "new_time": format_time(rows[0][15]) if delayed else None,
@@ -194,6 +217,7 @@ def render(template: str, context: dict) -> str:
         "lang": lang,
         "text_dir": "rtl" if lang == "he" else "ltr",
         "switch_href": switch_href,
+        "rights_text": context.get("rights_text"),  # the Hebrew rights block; a page without one passes nothing
         "t": lambda key, **v: t(key, lang, **v),
         "ltr": lambda value: ltr(value, lang),
         "url": lambda path: page_url(path, lang),

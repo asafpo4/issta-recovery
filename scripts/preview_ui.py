@@ -136,6 +136,47 @@ def samples(lang: str = "en") -> dict[str, tuple[str, dict]]:
         "error-hold-ended": HOLD_ENDED,
     }.items():
         pages[name] = (page.template, {**page.context, "demo_back": False, "token": TOKEN})
+    # The Hebrew rights block (slice 1b-2): the fixed text of the page's situation. Not used in English mode.
+    default = texts.rights_text(lang, texts.Situation("outbound", True, True))
+    for template, context in pages.values():
+        if template == "offers.html":
+            context.setdefault("rights_text", default)
+    pages["offers-delay"][1]["rights_text"] = texts.rights_text(lang, delayed=True)
+    return pages
+
+
+def rights_samples(lang: str = "en") -> dict[str, tuple[str, dict]]:
+    """One offers page per situation of the rights text (leg x alternatives x compensation owed) and one delay.
+    In English the page shows the template text (what agent-service stores); in Hebrew the fixed Hebrew text."""
+    pages = {}
+    for leg in ("outbound", "return"):
+        for alternatives in (True, False):
+            for owed in (True, False):
+                situation = texts.Situation(leg, alternatives, owed)
+                compensation = "1200" if owed else "0"
+                cards = [_alternative(lang, 21, "6H 801", "D", "ATH", 30, compensation=compensation)] if alternatives else []
+                name = f"rights-{leg}-{'alternatives' if alternatives else 'no-alternatives'}-{'owed' if owed else 'none-owed'}"
+                pages[name] = (
+                    "offers.html",
+                    _offers_context(
+                        cards,
+                        _refund(lang, amount="1530" if leg == "return" else "3060", compensation=compensation),
+                        explanation=texts.rights_text("en", situation),
+                        rights_text=texts.rights_text(lang, situation),
+                    ),
+                )
+    delayed = _alternative(lang, 22, "6H 805", "D", "ATH", 52, compensation="0")
+    pages["rights-delay"] = (
+        "offers.html",
+        _offers_context(
+            [delayed],
+            _refund(lang, compensation="0"),
+            delayed=True,
+            new_time=format_time(NOW + timedelta(hours=6)),
+            explanation="\n".join([*DELAY_5H_RIGHTS, KEEP_FLIGHT]),
+            rights_text=texts.rights_text(lang, delayed=True),
+        ),
+    )
     return pages
 
 
@@ -152,13 +193,25 @@ def render_all(out_dir: Path, lang: str = "en") -> list[Path]:
     return written
 
 
+def render_rights(out_dir: Path, lang: str = "en") -> list[Path]:
+    """Write rights-<situation>-<lang>.html for the eight situations and the delay. Returns the written paths."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name, (template, context) in rights_samples(lang).items():
+        path = out_dir / f"{name}-{lang}.html"
+        path.write_text(render(template, {**context, "lang": lang, "traveler": True}), encoding="utf-8")
+        written.append(path)
+    return written
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--lang", default="both", choices=["en", "he", "both"])
     parser.add_argument("--out", default=str(DEFAULT_OUT))
     args = parser.parse_args()
     for lang in ("en", "he") if args.lang == "both" else (args.lang,):
-        for path in render_all(Path(args.out), lang):
+        for path in [*render_all(Path(args.out), lang), *render_rights(Path(args.out), lang)]:
             print(path)
 
 

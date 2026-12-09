@@ -77,7 +77,7 @@ def test_the_offers_page_in_hebrew_has_hebrew_texts_and_ltr_numbers(api, db):
     case = add_offered_case(db, alternatives=(alt("6H900"),), refund=("3060.00", "1530.00"))
     text = api.get(f"/offers/{case.token}?lang=he").text
     assert '<html lang="he" dir="rtl">' in text
-    assert "לבחירה בטיסה זו" in text and "Choose this flight" not in text
+    assert "בחירת הטיסה הזו" in text and "Choose this flight" not in text
     assert "<bdi>6H900</bdi>" in text
     assert "<bdi>3,060.00 ₪</bdi>" in text and "NIS" not in text
 

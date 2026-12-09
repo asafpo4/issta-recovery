@@ -15,7 +15,7 @@ from typing import NamedTuple
 
 from markupsafe import Markup
 
-from app.messages import HALF_NOTE, HOTEL_CONTACT, KEEP_FLIGHT, OWN_FLIGHT
+from app.messages import DELAY_5H_RIGHTS, HALF_NOTE, HOTEL_CONTACT, KEEP_FLIGHT, OWN_FLIGHT
 
 
 class Text(NamedTuple):
@@ -53,7 +53,7 @@ TEXTS: dict[str, Text] = {
     "offers.departs": Text("Departs {time} (Israel time)", "יציאה: {time} (שעון ישראל)"),
     "compensation_line": Text("Compensation: {value}", "פיצוי: {value}", review=True),
     "own_flight": Text(OWN_FLIGHT, "זו הטיסה שלך, בשעתה החדשה."),
-    "offers.choose_flight": Text("Choose this flight", "לבחירה בטיסה זו"),
+    "offers.choose_flight": Text("Choose this flight", "בחירת הטיסה הזו"),
     "offers.no_alternative": Text(
         "We could not find an alternative for you. Please contact an Issta representative.",
         "לא מצאנו עבורך טיסה חלופית. נא ליצור קשר עם נציג של Issta.",
@@ -62,7 +62,7 @@ TEXTS: dict[str, Text] = {
     "offers.valid_until": Text("Valid until {time} (Israel time)", "בתוקף עד {time} (שעון ישראל)"),
     "refund_line": Text("Refund: {amount}", "החזר: {amount}", review=True),
     "refund_compensation": Text("Compensation with the refund: {value}", "פיצוי יחד עם ההחזר: {value}", review=True),
-    "offers.choose_refund": Text("Choose the refund", "לבחירת ההחזר"),
+    "offers.choose_refund": Text("Choose the refund", "בחירת ההחזר"),
     # The choice page.
     "chosen.title": Text("Your choice", "הבחירה שלך"),
     "chosen.confirmed_title": Text("Your choice is confirmed", "הבחירה שלך אושרה"),
@@ -78,7 +78,7 @@ TEXTS: dict[str, Text] = {
         "Press the button to try again. It is safe to press it more than once.",
         "נא ללחוץ שוב על הכפתור. אפשר ללחוץ יותר מפעם אחת בבטחה.",
     ),
-    "chosen.finish": Text("Finish now", "לסיום עכשיו"),
+    "chosen.finish": Text("Finish now", "סיום עכשיו"),
     # Shared with the emails: the English is the messages.py constant itself.
     "hotel_contact": Text(HOTEL_CONTACT, "לא הצלחנו לעדכן את הזמנת המלון שלך. נא ליצור קשר עם נציג של Issta לגבי המלון."),
     "keep_flight": Text(KEEP_FLIGHT, "אפשר גם להישאר על הטיסה: לא לעשות דבר, ותטוס בשעה החדשה. במקרה כזה אין החזר כספי.", review=True),
@@ -116,6 +116,73 @@ TEXTS: dict[str, Text] = {
     # A delay: hours and minutes. The Hebrew values are the words (שעה, דקה) built in duration().
     "duration.hm": Text("{h}h {m}m", "{h} ו-{m}"),
     "duration.h": Text("{h}h", "{h}"),
+    # The rights block. Each English entry is a sentence of agent-service law.template_text (a test builds the
+    # whole text and compares it), and each Hebrew entry translates the sentence next to it, citing the SAME
+    # section. The letters of a section are the law's Hebrew letters: 6(a)(2) is סעיף 6(א)(2), 6(c) is 6(ג).
+    # Every one needs a human check (review=True). It is information, not legal advice.
+    "rights.heading": Text("Your rights under the law", "הזכויות שלך לפי החוק", review=True),
+    "rights.title": Text("About your rights", "על הזכויות שלך", review=True),
+    "rights.cancelled": Text("Your flight was cancelled by the airline.", "הטיסה שלך בוטלה על ידי חברת התעופה.", review=True),
+    # Section 6(a)(2): the traveler chooses. {choice} is one of the four phrases below.
+    "rights.choice": Text(
+        "Under the Aviation Services Law (Compensation and Assistance), 2012, you may choose {choice} (section 6(a)(2)).",
+        "לפי חוק שירותי תעופה (פיצוי וסיוע), התשע״ב-2012, אפשר לבחור {choice} (סעיף 6(א)(2)).",
+        review=True,
+    ),
+    "rights.choice.ticket_alts": Text(
+        "a refund of your ticket or a replacement flight", "החזר כספי עבור הכרטיס או טיסה חלופית", review=True
+    ),
+    "rights.choice.ticket": Text("a refund of your ticket", "החזר כספי עבור הכרטיס", review=True),
+    "rights.choice.refund_alts": Text("a refund or a replacement flight", "החזר כספי או טיסה חלופית", review=True),
+    "rights.choice.refund": Text("a refund", "החזר כספי", review=True),
+    # Section 3(b)(2): the return flight of a round-trip ticket.
+    "rights.return_half": Text(
+        "Because the cancelled flight is the return flight of a round-trip ticket, the refund is half of the ticket price (section 3(b)(2)).",
+        "מאחר שהטיסה שבוטלה היא טיסת החזור בכרטיס הלוך ושוב, ההחזר הוא מחצית ממחיר הכרטיס (סעיף 3(ב)(2)).",
+        review=True,
+    ),
+    # Sections 6(a)(3) and 6(c): compensation owed.
+    "rights.owed": Text(
+        "You are also entitled to compensation wherever a sum is listed above (section 6(a)(3), Schedule 1).",
+        "בנוסף, מגיע לך פיצוי בכל מקום שמצוין לעיל סכום (סעיף 6(א)(3), התוספת הראשונה).",
+        review=True,
+    ),
+    "rights.owed_exempt_alts": Text(
+        "No compensation is owed if you were told early enough, or if the replacement flight leaves and lands close enough to the original times (section 6(c)).",
+        "לא מגיע פיצוי אם הודעו לך מספיק מוקדם, או אם הטיסה החלופית ממריאה ונוחתת קרוב מספיק לשעות המקוריות (סעיף 6(ג)).",
+        review=True,
+    ),
+    "rights.owed_exempt": Text(
+        "No compensation is owed if you were told early enough (section 6(c)).",
+        "לא מגיע פיצוי אם הודעו לך מספיק מוקדם (סעיף 6(ג)).",
+        review=True,
+    ),
+    # Section 6(c): no compensation here.
+    "rights.none_alts": Text(
+        "No compensation is owed here (section 6(c)): you were told early enough, or a replacement flight leaves and lands close enough to the original times.",
+        "לא מגיע כאן פיצוי (סעיף 6(ג)): הודעו לך מספיק מוקדם, או שטיסה חלופית ממריאה ונוחתת קרוב מספיק לשעות המקוריות.",
+        review=True,
+    ),
+    "rights.none": Text(
+        "No compensation is owed here (section 6(c)): you were told early enough.",
+        "לא מגיע כאן פיצוי (סעיף 6(ג)): הודעו לך מספיק מוקדם.",
+        review=True,
+    ),
+    "rights.calculated": Text(
+        "The amounts and flights in this message were calculated by Issta's system from your booking.",
+        "הסכומים והטיסות בהודעה זו חושבו על ידי המערכת של Issta על סמך ההזמנה שלך.",
+        review=True,
+    ),
+    # A delay of 5 hours or more (sections 7(a) and 7(b)): the English is messages.DELAY_5H_RIGHTS itself.
+    "rights.delay_7a": Text(
+        DELAY_5H_RIGHTS[0], "לפי סעיף 7(א) לחוק שירותי תעופה (2012) מגיעים לך מזון, משקאות ותקשורת.", review=True
+    ),
+    "rights.delay_7b": Text(
+        DELAY_5H_RIGHTS[1], "לפי סעיף 7(ב), בעיכוב של 5 שעות או יותר אפשר לבחור החזר כספי או טיסה חלופית.", review=True
+    ),
+    "rights.delay_next_day": Text(
+        DELAY_5H_RIGHTS[2], "אם הטיסה החלופית שנבחרה ממריאה למחרת, מגיעים לך גם לינה והסעה.", review=True
+    ),
     # The error pages (pages.py): the title and the text of each message page.
     "error.not_found.title": Text("Page not found", "העמוד לא נמצא"),
     "error.not_found.text": Text("This link does not lead to an offer.", "הקישור הזה לא מוביל להצעה."),
@@ -217,3 +284,37 @@ def duration(delay: timedelta, lang: str) -> str:
     else:
         h, m = str(hours), str(minutes)
     return t("duration.hm", lang, h=h, m=m) if minutes else t("duration.h", lang, h=h)
+
+
+class Situation(NamedTuple):
+    """What decides the rights text of a case: the same three facts as agent-service law.Situation (8 combinations)."""
+
+    leg: str  # "outbound" or "return"
+    has_alternatives: bool
+    compensation_owed: bool  # True when ANY offer (an alternative or the refund) has a compensation above 0
+
+
+def rights_text(lang: str, situation: Situation | None = None, delayed: bool = False) -> str:
+    """The fixed rights text of a case, in `lang`: the same sentences, in the same order, as agent-service
+    law.template_text (English) or their Hebrew translation. A delay of 5h uses the fixed 7(a), 7(b) text instead.
+
+    The page shows the Hebrew one in Hebrew mode, so the stored explanation (English, maybe model text) never shows.
+    No amount, date or flight is in it: those are in the cards above it."""
+    if delayed:
+        parts = [t(key, lang) for key in ("rights.delay_7a", "rights.delay_7b", "rights.delay_next_day", "keep_flight")]
+        text = "\n".join(parts)
+    else:
+        kind = "ticket" if situation.leg == "outbound" else "refund"  # the refund of a return flight is half (3(b)(2))
+        choice = t("rights.choice." + kind + ("_alts" if situation.has_alternatives else ""), lang)
+        parts = [t("rights.cancelled", lang), t("rights.choice", lang, choice=choice)]
+        if situation.leg == "return":
+            parts.append(t("rights.return_half", lang))
+        if situation.compensation_owed:
+            parts.append(t("rights.owed", lang))
+            parts.append(t("rights.owed_exempt_alts" if situation.has_alternatives else "rights.owed_exempt", lang))
+        else:
+            parts.append(t("rights.none_alts" if situation.has_alternatives else "rights.none", lang))
+        parts.append(t("rights.calculated", lang))
+        text = t("rights.title", lang) + "\n" + " ".join(parts)
+    # The parts are our own fixed sentences (Markup in Hebrew), so the joined Hebrew text is safe HTML as it is.
+    return Markup(text) if lang == "he" else text

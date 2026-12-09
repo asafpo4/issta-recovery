@@ -2,7 +2,7 @@
 {% from "steps.html" import steps with context %}
 {% block title %}{{ t("offers.title") }}{% endblock %}
 {# Only a page with an explanation gets the rule: the line break of the text is kept by CSS, not by |safe. #}
-{% block style %}{% if explanation and lang == "en" %}.rights-text { white-space: pre-line; }{% endif %}{% endblock %}
+{% block style %}{% if (explanation if lang == "en" else rights_text) %}.rights-text { white-space: pre-line; }{% endif %}{% endblock %}
 {% block body %}
 {{ steps(1) }}
 <header class="hero">
@@ -61,12 +61,13 @@
   </form>
 </section>
 {% endif %}
-{# The rights block is English only for now. In Hebrew the stored text is not shown: it may be English model text.
-   Slice 1b-2 adds the Hebrew rights block. #}
-{% if explanation and lang == "en" %}
+{# The rights block. English: the stored explanation. Hebrew: a fixed text built from the situation (rights_text).
+   The stored text is never shown in Hebrew: it may be English model text. #}
+{% set rights = explanation if lang == "en" else rights_text %}
+{% if rights %}
 <details class="panel" open>
-  <summary>Your rights under the law</summary>
-  <div class="panel-body rights-text">{{ explanation }}</div>
+  <summary>{{ t("rights.heading") }}</summary>
+  <div class="panel-body rights-text">{{ rights }}</div>
 </details>
 {% endif %}
 {% if demo_back %}<p class="back"><a href="{{ url("/demo") }}">{{ t("back.demo_page") }}</a></p>{% endif %}
