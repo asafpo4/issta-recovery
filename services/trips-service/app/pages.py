@@ -17,7 +17,7 @@ import httpx2
 import psycopg
 from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from app import texts
@@ -25,6 +25,7 @@ from app.agent import get_agent_client
 from app.choice import finish_choice
 from app.config import get_settings
 from app.feed import CANCELLED, DELAY_5H
+from app.ical import build_ics
 from app.internal import get_now
 from app.messages import DELAY_5H_RIGHTS, KEEP_FLIGHT, format_time
 from app.texts import lang_of, ltr, page_url, t
@@ -58,7 +59,7 @@ PAGE_QUERY = """
            o.id, o.kind, f.flight_number, f.direction, f.airport_code, f.scheduled_time,
            o.refund_amount, o.compensation_amount, o.expires_at, c.explanation, d.type, d.new_time,
            o.half_compensation, o.hotel, c.hotel_failed,
-           df.flight_number, df.direction, df.scheduled_time, s.leg
+           df.flight_number, df.direction, df.scheduled_time, s.leg, c.id
     FROM case_ c
     JOIN booking b ON b.id = c.booking_id
     JOIN disruption d ON d.id = c.disruption_id
@@ -114,6 +115,7 @@ def _offer_view(row, now: datetime, lang: str = "en") -> dict:
         "compensation": texts.compensation(compensation, row[16], lang),
         "held_until": format_time(expires),
         "held": expires > now,  # a hold can end before the token does
+        "time_left": texts.time_left(expires - now, lang) if expires > now else None,  # static, no script
         "hotel": texts.hotel_text(row[17], lang),
         # A delay of 8h or more: this offer is the traveler's own flight at its new time.
         "own_flight": row[14] == CANCELLED and (number, direction, scheduled) == (row[19], row[20], row[15]),
@@ -138,6 +140,15 @@ def _hebrew_rights(rows: list, delayed: bool) -> str | None:
         compensation_owed=any(row[11] > 0 for row in offers),
     )
     return texts.rights_text("he", situation)
+
+
+def recommended_id(alternatives: list[dict]) -> int | None:
+    """The offer id that gets the "suggested" chip: the first HELD alternative, and only when 2 or more are held.
+
+    The offers are stored in the order of the allocation plan (first choice, then second) and listed by id, so the
+    first held one is the plan's best one that can still be chosen. The refund is never an alternative."""
+    held = [a for a in alternatives if a["held"]]
+    return held[0]["id"] if len(held) >= 2 else None
 
 
 def build_page(conn: psycopg.Connection, token: str, now: datetime, lang: str = "en") -> Page:
@@ -181,12 +192,14 @@ def build_page(conn: psycopg.Connection, token: str, now: datetime, lang: str = 
         return UNAVAILABLE
     if token_expires_at <= now:
         return EXPIRED
+    alternatives = [o for o in offers if o["kind"] == "ALTERNATIVE"]
     return Page(
         200,
         "offers.html",
         {
             "token": token,
-            "alternatives": [o for o in offers if o["kind"] == "ALTERNATIVE"],
+            "alternatives": alternatives,
+            "recommended_id": recommended_id(alternatives),
             "refund": next((o for o in offers if o["kind"] == "REFUND"), None),
             # The rights text of the case, or None. The template escapes it. A delay uses the fixed 7(b) rights.
             "explanation": "\n".join([*DELAY_5H_RIGHTS, KEEP_FLIGHT]) if delayed else rows[0][13],
@@ -217,6 +230,7 @@ def render(template: str, context: dict) -> str:
         "lang": lang,
         "text_dir": "rtl" if lang == "he" else "ltr",
         "switch_href": switch_href,
+        "recommended_id": context.get("recommended_id"),  # a page without a chip passes nothing
         "rights_text": context.get("rights_text"),  # the Hebrew rights block; a page without one passes nothing
         "t": lambda key, **v: t(key, lang, **v),
         "ltr": lambda value: ltr(value, lang),
@@ -427,6 +441,45 @@ def confirm_page(
     if page.status != 200:
         return render_page(page, lang, token, from_post=True)  # the refusals look like the POST's: no switch, no token
     return render_page(page, lang, token)
+
+
+# ---------- the calendar file ----------
+
+CALENDAR_HEADERS = {**PAGE_HEADERS, "Content-Disposition": 'attachment; filename="flight.ics"'}
+
+
+def build_calendar(conn: psycopg.Connection, token: str, now: datetime) -> str | None:
+    """The calendar file of a finished alternative, or None (the caller answers with the same 404 as a bad token).
+
+    Allowed only when the case is DONE, its chosen offer is an alternative, and the token has not expired. Reads only."""
+    if not TOKEN_SHAPE.fullmatch(token):
+        return None
+    conn.read_only = True
+    rows = conn.execute(PAGE_QUERY, (token,)).fetchall()
+    conn.rollback()  # ends the read; nothing was written
+    if not rows:
+        return None
+    status, token_expires_at, chosen_offer_id = rows[0][:3]
+    if status != "DONE" or token_expires_at <= now:
+        return None
+    row = next((r for r in rows if r[4] is not None and r[4] == chosen_offer_id and r[5] == "ALTERNATIVE"), None)
+    if row is None:
+        return None
+    number, direction, airport, scheduled = row[6:10]
+    # The text is English in both languages: it is a calendar entry, not a page.
+    summary = f"Flight {number} to {airport} (departs)" if direction == "D" else f"Flight {number} arrives in Israel"
+    return build_ics(rows[0][23], summary, scheduled, now)
+
+
+@router.get("/offers/{token}/calendar.ics")
+def calendar_file(
+    token: str, request: Request, conn: psycopg.Connection = Depends(get_db), now: datetime = Depends(get_now)
+):
+    text = build_calendar(conn, token, now)
+    if text is None:
+        lang = lang_of(request.query_params.get("lang"))
+        return render_page(NOT_FOUND, lang, token, from_post=True)  # the 404 of a bad token: no switch, no token
+    return Response(text.encode("utf-8"), media_type="text/calendar; charset=utf-8", headers=CALENDAR_HEADERS)
 
 
 # ---------- keep the token out of the logs ----------

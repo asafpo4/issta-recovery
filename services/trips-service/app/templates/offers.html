@@ -26,7 +26,11 @@
   <div class="card-head">
     <h2>{{ t("offers.option", n=loop.index) }}</h2>
     {% if a.held %}
-    <span class="chip chip-ok">{{ t("offers.held_until", time=ltr(a.held_until)) }}</span>
+    <div class="chips">
+      {% if a.id == recommended_id %}<span class="chip">{{ t("offers.recommended") }}</span>{% endif %}
+      <span class="chip chip-ok">{{ t("offers.held_until", time=ltr(a.held_until)) }}</span>
+      {% if a.get("time_left") %}<span class="chip-note">{{ a.time_left }}</span>{% endif %}
+    </div>
     {% else %}
     <span class="chip chip-danger">{{ t("offers.hold_ended") }}</span>
     {% endif %}

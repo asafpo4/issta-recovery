@@ -47,6 +47,13 @@ TEXTS: dict[str, Text] = {
     "offers.holding": Text("We are holding these alternatives for you.", "אנחנו שומרים עבורך את החלופות האלה."),
     "offers.option": Text("Option {n}", "אפשרות {n}"),
     "offers.held_until": Text("Held until {time} (Israel time)", "שמורה עד {time} (שעון ישראל)"),
+    # The time left of a hold: a second short text next to the exact "held until" one (see time_left).
+    "left.under_minute": Text("less than a minute left", "נותר פחות מדקה"),
+    "left.minute": Text("about 1 minute left", "נותרה כדקה אחת"),
+    "left.minutes": Text("about {n} minutes left", "נותרו כ-{n} דקות"),
+    "left.hours": Text("about {n} hours left", "נותרו כ-{n} שעות"),
+    # On the first held alternative, when there are two or more. A Hebrew sentence a person must read once.
+    "offers.recommended": Text("Suggested by our system", "מוצעת על ידי המערכת שלנו", review=True),
     "offers.hold_ended": Text("This hold ended: no longer held.", "השמירה הסתיימה: הטיסה כבר אינה שמורה."),
     "flight_line": Text("Flight {number}, {route}", "טיסה {number}, {route}"),
     "offers.arrives": Text("Arrives in Israel {time}", "נחיתה בישראל: {time}"),
@@ -78,6 +85,11 @@ TEXTS: dict[str, Text] = {
         "We have not finished it yet. We are still finishing it now.",
         "עדיין לא סיימנו. אנחנו מסיימים אותה עכשיו.",
     ),
+    "chosen.calendar": Text("Add to calendar", "הוספה ליומן"),
+    "chosen.print": Text(
+        "To keep a copy, use your browser's Print and choose Save as PDF.",
+        "כדי לשמור עותק, יש להשתמש באפשרות ההדפסה של הדפדפן ולבחור שמירה כ-PDF.",
+    ),
     "chosen.seats": Text("Your seats are confirmed.", "המקומות שלך אושרו."),
     "chosen.refund_recorded": Text("Your refund is recorded.", "ההחזר הכספי שלך נרשם.", review=True),
     "chosen.booking_cancelled": Text("Your booking is cancelled.", "ההזמנה שלך בוטלה."),
@@ -88,7 +100,7 @@ TEXTS: dict[str, Text] = {
     "chosen.finish": Text("Finish now", "סיום עכשיו"),
     # Shared with the emails: the English is the messages.py constant itself.
     "hotel_contact": Text(HOTEL_CONTACT, "לא הצלחנו לעדכן את הזמנת המלון שלך. נא ליצור קשר עם נציג של Issta לגבי המלון."),
-    "keep_flight": Text(KEEP_FLIGHT, "אפשר גם להישאר על הטיסה: לא לעשות דבר, ואין צורך לעשות דבר, והטיסה תתקיים בשעה החדשה. במקרה כזה אין החזר כספי.", review=True),
+    "keep_flight": Text(KEEP_FLIGHT, "אפשר גם להישאר על הטיסה: אין צורך לעשות דבר, והטיסה תתקיים בשעה החדשה. במקרה כזה אין החזר כספי.", review=True),
     "half_note": Text(HALF_NOTE, " (מחצית, לפי סעיף 6(ב))", review=True),
     "none_owed": Text("none owed", "לא מגיע פיצוי", review=True),
     # The hotel sentences. The English is the messages.hotel_line text (checked by the tests).
@@ -291,6 +303,19 @@ def duration(delay: timedelta, lang: str) -> str:
     else:
         h, m = str(hours), str(minutes)
     return t("duration.hm", lang, h=h, m=m) if minutes else t("duration.h", lang, h=h)
+
+
+def time_left(left: timedelta, lang: str) -> str:
+    """How long a hold lasts, as one short text: minutes under 2 hours, then hours (rounded down).
+    Under one minute: 'less than a minute'. The caller passes a positive time (a hold that ended shows no text)."""
+    minutes = int(left.total_seconds() // 60)
+    if minutes < 1:
+        return t("left.under_minute", lang)
+    if minutes == 1:
+        return t("left.minute", lang)
+    if minutes < 120:
+        return t("left.minutes", lang, n=ltr(minutes, lang))
+    return t("left.hours", lang, n=ltr(minutes // 60, lang))
 
 
 class Situation(NamedTuple):

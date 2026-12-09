@@ -207,9 +207,17 @@ button.primary { background: var(--accent); color: var(--accent-text); }
 
 .back { margin-block-start: var(--space-5); }
 
+/* The chips of a card: the suggested chip, the held-until chip and the short time-left text. */
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.chip-note { color: var(--muted); font-size: 0.875rem; }
+
+/* Confirm page: a gap between the Confirm button and the Back link. */
+.actions form { margin-block-end: var(--space-4); }
+.actions p { margin-block-end: 0; }
+
 /* Print: the confirmation can be saved as a PDF. Black on white, no buttons. */
 @media print {
   body { background: #ffffff; color: #000000; max-inline-size: none; padding: 0; }
   .card, .panel { border-color: #000000; break-inside: avoid; }
-  button, .back, .steps { display: none; }
+  button, .btn, .back, .steps, .switch, .print-hint { display: none; }
 }

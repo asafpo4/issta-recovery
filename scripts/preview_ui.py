@@ -183,6 +183,33 @@ def rights_samples(lang: str = "en") -> dict[str, tuple[str, dict]]:
     return pages
 
 
+def hint_samples(lang: str = "en") -> dict[str, tuple[str, dict]]:
+    """Slice 2b: a finished choice with the calendar link and the print sentence, and the offers page with two
+    held alternatives (the suggested chip and the time left). Kept apart from samples() so those names stay."""
+    soon = lambda minutes: format_time(NOW + timedelta(minutes=minutes))  # noqa: E731
+    first = _alternative(lang, 31, "6H 801", "D", "ATH", 30, held_until=soon(42), time_left=texts.time_left(timedelta(minutes=42), lang))
+    second = _alternative(lang, 32, "6H 805", "D", "ATH", 52, compensation="0", held_until=soon(180), time_left=texts.time_left(timedelta(hours=3), lang))
+    return {
+        "hint-chosen-calendar": ("chosen.html", _chosen_context(first)),
+        "hint-offers-time-left": ("offers.html", _offers_context(
+            [first, second], _refund(lang), recommended_id=31,
+            rights_text=texts.rights_text(lang, texts.Situation("outbound", True, True)))),
+        "hint-confirm-time-left": ("confirm.html", {"token": TOKEN, "offer": first, "demo_back": False}),
+    }
+
+
+def render_hints(out_dir: Path, lang: str = "en") -> list[Path]:
+    """Write hint-<name>-<lang>.html for the slice 2b samples. Returns the written paths."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name, (template, context) in hint_samples(lang).items():
+        path = out_dir / f"{name}-{lang}.html"
+        path.write_text(render(template, {**context, "lang": lang, "traveler": True}), encoding="utf-8")
+        written.append(path)
+    return written
+
+
 def render_all(out_dir: Path, lang: str = "en") -> list[Path]:
     """Write <name>-<lang>.html for every sample, in `lang`. Returns the written paths."""
     out_dir = Path(out_dir)
@@ -214,7 +241,7 @@ def main() -> None:
     parser.add_argument("--out", default=str(DEFAULT_OUT))
     args = parser.parse_args()
     for lang in ("en", "he") if args.lang == "both" else (args.lang,):
-        for path in [*render_all(Path(args.out), lang), *render_rights(Path(args.out), lang)]:
+        for path in [*render_all(Path(args.out), lang), *render_rights(Path(args.out), lang), *render_hints(Path(args.out), lang)]:
             print(path)
 
 

@@ -27,6 +27,10 @@
   {% if done %}<p class="chip chip-ok">{% if delayed %}{{ t("chosen.refund_recorded") }}{% else %}{{ t("chosen.booking_cancelled") }}{% endif %}</p>{% endif %}
 </section>
 {% endif %}
+{% if done and chosen and chosen.kind == "ALTERNATIVE" %}
+<p><a class="btn" href="{{ url("/offers/" ~ token ~ "/calendar.ics") }}">{{ t("chosen.calendar") }}</a></p>
+{% endif %}
+{% if done and chosen %}<p class="muted print-hint">{{ t("chosen.print") }}</p>{% endif %}
 {% if hotel_contact %}<div class="notice notice-warn"><p>{{ hotel_contact }}</p></div>{% endif %}
 {% if not done and chosen %}
 <p class="muted">{{ t("chosen.retry") }}</p>
