@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "steps.html" import steps with context %}
 {% block title %}{{ t("offers.title") }}{% endblock %}
+{# The choice buttons are GET forms to the confirm page. A GET form drops the query of its action, so Hebrew sends lang as a field. #}
 {# Only a page with an explanation gets the rule: the line break of the text is kept by CSS, not by |safe. #}
 {% block style %}{% if (explanation if lang == "en" else rights_text) %}.rights-text { white-space: pre-line; }{% endif %}{% endblock %}
 {% block body %}
@@ -36,8 +37,8 @@
   {% if a.own_flight %}<div class="notice"><p>{{ t("own_flight") }}</p></div>{% endif %}
   {% if a.hotel %}<p>{{ a.hotel }}</p>{% endif %}
   {% if a.held %}
-  <form method="post" action="{{ url("/offers/" ~ token ~ "/choose") }}">
-    <input type="hidden" name="offer_id" value="{{ a.id }}">
+  <form method="get" action="{{ url("/offers/" ~ token ~ "/confirm") }}">
+    <input type="hidden" name="offer" value="{{ a.id }}">{% if lang == "he" %}<input type="hidden" name="lang" value="he">{% endif %}
     <button type="submit" class="primary">{{ t("offers.choose_flight") }}</button>
   </form>
   {% endif %}
@@ -55,8 +56,8 @@
   <p class="row">{{ t("refund_line", amount=refund.amount) }}</p>
   <p class="row">{{ t("refund_compensation", value=refund.compensation) }}</p>
   {% if refund.hotel %}<p>{{ refund.hotel }}</p>{% endif %}
-  <form method="post" action="{{ url("/offers/" ~ token ~ "/choose") }}">
-    <input type="hidden" name="offer_id" value="{{ refund.id }}">
+  <form method="get" action="{{ url("/offers/" ~ token ~ "/confirm") }}">
+    <input type="hidden" name="offer" value="{{ refund.id }}">{% if lang == "he" %}<input type="hidden" name="lang" value="he">{% endif %}
     <button type="submit">{{ t("offers.choose_refund") }}</button>
   </form>
 </section>

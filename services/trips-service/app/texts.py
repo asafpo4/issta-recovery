@@ -63,6 +63,13 @@ TEXTS: dict[str, Text] = {
     "refund_line": Text("Refund: {amount}", "החזר: {amount}", review=True),
     "refund_compensation": Text("Compensation with the refund: {value}", "פיצוי יחד עם ההחזר: {value}", review=True),
     "offers.choose_refund": Text("Choose the refund", "בחירת ההחזר"),
+    # The confirm page (slice 2a): the summary before the choice. The money lines are the shared ones above.
+    "confirm.title": Text("Review your choice", "בדיקת הבחירה"),
+    "confirm.lead": Text("Please check the details before you confirm.", "נא לבדוק את הפרטים לפני האישור."),
+    "confirm.alternative": Text("Your new flight", "הטיסה החדשה שלך"),
+    "confirm.refund": Text("Your refund", "ההחזר שלך"),
+    "confirm.button": Text("Confirm", "אישור"),
+    "confirm.back": Text("Back", "חזרה"),
     # The choice page.
     "chosen.title": Text("Your choice", "הבחירה שלך"),
     "chosen.confirmed_title": Text("Your choice is confirmed", "הבחירה שלך אושרה"),
@@ -81,7 +88,7 @@ TEXTS: dict[str, Text] = {
     "chosen.finish": Text("Finish now", "סיום עכשיו"),
     # Shared with the emails: the English is the messages.py constant itself.
     "hotel_contact": Text(HOTEL_CONTACT, "לא הצלחנו לעדכן את הזמנת המלון שלך. נא ליצור קשר עם נציג של Issta לגבי המלון."),
-    "keep_flight": Text(KEEP_FLIGHT, "אפשר גם להישאר על הטיסה: לא לעשות דבר, ותטוס בשעה החדשה. במקרה כזה אין החזר כספי.", review=True),
+    "keep_flight": Text(KEEP_FLIGHT, "אפשר גם להישאר על הטיסה: לא לעשות דבר, ואין צורך לעשות דבר, והטיסה תתקיים בשעה החדשה. במקרה כזה אין החזר כספי.", review=True),
     "half_note": Text(HALF_NOTE, " (מחצית, לפי סעיף 6(ב))", review=True),
     "none_owed": Text("none owed", "לא מגיע פיצוי", review=True),
     # The hotel sentences. The English is the messages.hotel_line text (checked by the tests).
@@ -144,7 +151,7 @@ TEXTS: dict[str, Text] = {
     # Sections 6(a)(3) and 6(c): compensation owed.
     "rights.owed": Text(
         "You are also entitled to compensation wherever a sum is listed above (section 6(a)(3), Schedule 1).",
-        "בנוסף, מגיע לך פיצוי בכל מקום שמצוין לעיל סכום (סעיף 6(א)(3), התוספת הראשונה).",
+        "בנוסף, מגיע לך פיצוי בכל מקום שצוין לעיל סכום פיצוי (סעיף 6(א)(3), התוספת הראשונה).",
         review=True,
     ),
     "rights.owed_exempt_alts": Text(

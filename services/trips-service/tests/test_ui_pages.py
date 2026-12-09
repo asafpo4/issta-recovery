@@ -30,7 +30,7 @@ def pages(tmp_path_factory):
 
 
 def test_every_sample_page_is_there(pages):
-    assert len(pages) == 12 and "offers-return-arrival" in pages  # the same 12 files as slice 0
+    assert len(pages) == 14 and "offers-return-arrival" in pages  # the 12 files of slice 0 and the 2 confirm pages
 
 
 # ---------- no external resource ----------

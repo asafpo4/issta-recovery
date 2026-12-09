@@ -126,6 +126,9 @@ def samples(lang: str = "en") -> dict[str, tuple[str, dict]]:
         "offers-return-arrival": ("offers.html", _offers_context([arrives], _refund(lang, amount="1530"))),
         "chosen-alternative": ("chosen.html", _chosen_context(first)),
         "chosen-refund": ("chosen.html", _chosen_context(_refund(lang))),
+        # The confirm page (slice 2a): one alternative, then the refund.
+        "confirm-alternative": ("confirm.html", {"token": TOKEN, "offer": first, "demo_back": False}),
+        "confirm-refund": ("confirm.html", {"token": TOKEN, "offer": _refund(lang), "demo_back": False}),
     }
     # The error pages are the real constants of pages.py, so a changed text shows up here too.
     for name, page in {

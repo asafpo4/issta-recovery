@@ -327,11 +327,16 @@ def forms(text):
     return found
 
 
+def get_forms(text):
+    """(action, offer) of every GET form on the offers page: since slice 2a a choice button leads to the confirm page."""
+    return [(a, int(o)) for a, o in re.findall(r'<form method="get" action="([^"]+)">\s*<input type="hidden" name="offer" value="(\d+)">', text)]
+
+
 def test_the_offers_page_has_one_button_per_offer_including_the_refund(api, db):
     case = standard_case(db)
     text = api.get(f"/offers/{case.token}").text
-    assert forms(text) == [(f"/offers/{case.token}/choose", offer_id) for offer_id in case.offer_ids]
-    assert text.count("<form") == 3 and 'method="get"' not in text
+    assert get_forms(text) == [(f"/offers/{case.token}/confirm", offer_id) for offer_id in case.offer_ids]
+    assert text.count("<form") == 3 and 'method="post"' not in text
 
 
 def test_an_alternative_whose_hold_ended_has_no_button(api, db):
@@ -342,13 +347,13 @@ def test_an_alternative_whose_hold_ended_has_no_button(api, db):
         token_expires_at=NOW + timedelta(hours=2),
     )
     text = api.get(f"/offers/{case.token}").text
-    assert [offer_id for _, offer_id in forms(text)] == [case.offer_ids[1], case.offer_ids[2]]
+    assert [offer_id for _, offer_id in get_forms(text)] == [case.offer_ids[1], case.offer_ids[2]]
 
 
 def test_a_contact_case_with_a_token_has_only_the_refund_button(api, db):
     case = add_offered_case(db, status="CONTACT", refund=("2760.00", "0.00"))
     text = api.get(f"/offers/{case.token}").text
-    assert forms(text) == [(f"/offers/{case.token}/choose", case.offer_ids[0])]
+    assert get_forms(text) == [(f"/offers/{case.token}/confirm", case.offer_ids[0])]
 
 
 def test_the_chosen_page_has_a_finish_now_button_for_the_chosen_offer(api, db):

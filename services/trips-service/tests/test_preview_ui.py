@@ -21,6 +21,8 @@ EXPECTED_NAMES = {
     "offers-return-arrival",
     "chosen-alternative",
     "chosen-refund",
+    "confirm-alternative",
+    "confirm-refund",
     "error-not-found",
     "error-expired",
     "error-unavailable",

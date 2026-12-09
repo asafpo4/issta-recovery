@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "steps.html" import steps with context %}
+{% block title %}{{ t("confirm.title") }}{% endblock %}
+{% block body %}
+{{ steps(2) }}
+<header class="hero">
+<h1>{{ t("confirm.title") }}</h1>
+<p class="lead">{{ t("confirm.lead") }}</p>
+</header>
+{% if offer.kind == "ALTERNATIVE" %}
+<section class="card">
+  <div class="card-head"><h2>{{ t("confirm.alternative") }}</h2></div>
+  <p class="route-line">{{ t("flight_line", number=ltr(offer.flight_number), route=offer.route) }}</p>
+  <p class="row">{% if offer.direction == "A" %}{{ t("offers.arrives", time=ltr(offer.departs)) }}{% else %}{{ t("offers.departs", time=ltr(offer.departs)) }}{% endif %}</p>
+  <p class="row">{{ t("compensation_line", value=offer.compensation) }}</p>
+  {% if offer.hotel %}<p>{{ offer.hotel }}</p>{% endif %}
+</section>
+{% else %}
+<section class="card">
+  <div class="card-head"><h2>{{ t("confirm.refund") }}</h2></div>
+  <p class="row">{{ t("refund_line", amount=offer.amount) }}</p>
+  <p class="row">{{ t("refund_compensation", value=offer.compensation) }}</p>
+  {% if offer.hotel %}<p>{{ offer.hotel }}</p>{% endif %}
+</section>
+{% endif %}
+{# The POST goes to the existing choose endpoint, with the same field as the old buttons. #}
+<form method="post" action="{{ url("/offers/" ~ token ~ "/choose") }}">
+  <input type="hidden" name="offer_id" value="{{ offer.id }}">
+  <button type="submit" class="primary">{{ t("confirm.button") }}</button>
+</form>
+<p><a class="btn" href="{{ url("/offers/" ~ token) }}">{{ t("confirm.back") }}</a></p>
+{% if demo_back %}<p class="back"><a href="{{ url("/demo") }}">{{ t("back.demo_page") }}</a></p>{% endif %}
+{% endblock %}

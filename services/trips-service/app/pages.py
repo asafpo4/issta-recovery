@@ -382,6 +382,53 @@ async def choose_page(
     return RedirectResponse(page_url(f"/offers/{token}", lang), status_code=303, headers=PAGE_HEADERS)
 
 
+# ---------- the confirm page ----------
+
+
+def build_confirm(conn: psycopg.Connection, token: str, offer_id: int | None, now: datetime, lang: str) -> Page | None:
+    """The page before the choice. Reads only, and gives the SAME refusals as _choose, in the same order.
+
+    None means the choice was already made (the caller redirects to the offers page)."""
+    if offer_id is None or not TOKEN_SHAPE.fullmatch(token):
+        return NOT_FOUND  # like the POST: no lookup
+    conn.read_only = True
+    rows = conn.execute(PAGE_QUERY, (token,)).fetchall()
+    conn.rollback()  # ends the read; nothing was written
+    if not rows:
+        return NOT_FOUND
+    status, token_expires_at, chosen_offer_id, booking_status = rows[0][:4]
+    # (b) already chosen: the same offer shows the result, another one is refused.
+    if status in ("CHOSEN", "DONE"):
+        return None if offer_id == chosen_offer_id else ALREADY_CHOSE_OTHER
+    if status not in ("OFFERED", "CONTACT"):
+        return NOT_FOUND
+    if booking_status != "ACTIVE":
+        return UNAVAILABLE
+    if token_expires_at <= now:
+        return EXPIRED
+    offer = next((_offer_view(row, now, lang) for row in rows if row[4] == offer_id), None)
+    if offer is None:
+        return NOT_FOUND  # an offer of another case, or one that does not exist
+    if offer["kind"] == "ALTERNATIVE" and (status == "CONTACT" or not offer["held"]):
+        return HOLD_ENDED
+    return Page(200, "confirm.html", {"token": token, "offer": offer})
+
+
+@router.get("/offers/{token}/confirm", response_class=HTMLResponse)
+def confirm_page(
+    token: str, request: Request, conn: psycopg.Connection = Depends(get_db), now: datetime = Depends(get_now)
+):
+    lang = lang_of(request.query_params.get("lang"))
+    # The query is read like the POST body: exactly one whole positive number, else our 404 page.
+    offer_id = parse_id_field(request.url.query.encode(), "offer")
+    page = build_confirm(conn, token, offer_id, now, lang)
+    if page is None:
+        return RedirectResponse(page_url(f"/offers/{token}", lang), status_code=303, headers=PAGE_HEADERS)
+    if page.status != 200:
+        return render_page(page, lang, token, from_post=True)  # the refusals look like the POST's: no switch, no token
+    return render_page(page, lang, token)
+
+
 # ---------- keep the token out of the logs ----------
 
 # The token is the part of the path after /offers/ (it stops at a slash, a query, a space or a quote).
