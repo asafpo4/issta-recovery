@@ -29,7 +29,7 @@ def test_the_rules_run_in_this_order():
     assert [code for code, _ in RULES] == [
         "empty", "too_short", "too_long", "non_english", "unknown_citation", "no_citation", "too_many_citations",
         "digit", "number_word", "date_word", "time_word", "money_word", "link_or_email", "commitment_word",
-        "meta_text", "markup",
+        "meta_text", "markup", "missing_section",
     ]
 
 

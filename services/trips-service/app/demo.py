@@ -67,20 +67,25 @@ FAILED = Page(
 # Asks the browser for the password. The page headers are kept: this answer is never cached either.
 PASSWORD_HEADERS = {**PAGE_HEADERS, "WWW-Authenticate": 'Basic realm="demo", charset="UTF-8"'}
 
-# The flights the demo can cancel: future outbound legs that are still confirmed, on ACTIVE bookings.
-# The cancel button uses this same query, so a flight that is not in the table cannot be cancelled.
-# The scenario flight (9001, app/scenario.py) is first: it is days ahead, past the row limit of a normal seed.
+# The flights the demo can cancel or delay: future flights that are still confirmed, on ACTIVE bookings, in two
+# groups by the leg of the booking: outbound and return. Each group has its OWN row limit, so a full outbound group
+# can never push the return flights out of the page (they leave 4 to 11 days after the outbound ones).
+# The cancel and delay buttons use these same queries, so a flight that is not in a table cannot be touched.
+# The scenario flights (9001 outbound, 9004 return, app/scenario.py) are first in their group: they are days
+# ahead, past the row limit of a normal seed.
 # Flights that already left are left out on purpose: the seed creates them (travelers already abroad).
 FLIGHTS_QUERY = """
     SELECT f.id, f.flight_number, f.direction, f.airport_code, f.scheduled_time, SUM(b.passenger_count)
     FROM segment s
     JOIN booking b ON b.id = s.booking_id
     JOIN flight f ON f.id = s.flight_id
-    WHERE s.leg = 'outbound' AND s.status = 'confirmed' AND b.status = 'ACTIVE' AND f.scheduled_time > %s
+    WHERE s.leg = %s AND s.status = 'confirmed' AND b.status = 'ACTIVE' AND f.scheduled_time > %s
     GROUP BY f.id
-    ORDER BY (f.flight_number = '9001') DESC, f.scheduled_time, f.flight_number
+    ORDER BY (f.flight_number = %s) DESC, f.scheduled_time, f.flight_number
     LIMIT %s
 """
+SCENARIO_FLIGHT = {"outbound": "9001", "return": "9004"}  # first in its group
+LEG_LABELS = {"outbound": "Outbound flight", "return": "Return flight"}  # shown on every row
 CASES_QUERY = """
     SELECT c.id, c.status, c.booking_id, c.token, f.flight_number
     FROM case_ c
@@ -139,10 +144,14 @@ def _link(token: str | None, base_url: str) -> str | None:
     return f"{base_url.rstrip('/')}/offers/{token}"
 
 
-def list_flights(conn: psycopg.Connection, now: datetime) -> list[dict]:
-    rows = conn.execute(FLIGHTS_QUERY, (now, MAX_ROWS)).fetchall()
+def list_flights(conn: psycopg.Connection, now: datetime, leg: str = "outbound") -> list[dict]:
+    """One group of the page: the flights with a booking on this leg. leg is "outbound" or "return" (our own
+    constant, never a value from a request)."""
+    rows = conn.execute(FLIGHTS_QUERY, (leg, now, SCENARIO_FLIGHT[leg], MAX_ROWS)).fetchall()
     return [
         {
+            "leg": leg,
+            "leg_label": LEG_LABELS[leg],
             "id": flight_id,
             "flight_number": number,
             "direction": direction,
@@ -204,6 +213,7 @@ def load_demo(conn: psycopg.Connection, now: datetime) -> dict:
     conn.read_only = True
     try:
         flights = list_flights(conn, now)
+        return_flights = list_flights(conn, now, "return")
         case_rows = conn.execute(CASES_QUERY, (MAX_ROWS,)).fetchall()
         ids = [row[0] for row in case_rows]
         offers: dict[int, list[str]] = {}
@@ -235,6 +245,7 @@ def load_demo(conn: psycopg.Connection, now: datetime) -> dict:
     ]
     return {
         "flights": flights,
+        "return_flights": return_flights,
         "cases": cases,
         "time_changes": TIME_CHANGES,
         "timer_shifts": TIMER_SHIFTS,
@@ -350,7 +361,7 @@ def change_flight(
     """None = the cancellation or time change went through (answer 303), a Page = refused or failed."""
     conn.read_only = True
     try:
-        flights = list_flights(conn, now)
+        flights = list_flights(conn, now) + list_flights(conn, now, "return")  # the same two tables as the page
     finally:
         conn.rollback()  # no transaction stays open during the HTTP call below
     flight = next((f for f in flights if f["id"] == flight_id), None)

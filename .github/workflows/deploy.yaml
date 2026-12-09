@@ -1,4 +1,4 @@
-# Deploys the commit of each run to the EC2 instance (step 13.5), then runs deploy/deploy.sh there.
+# Deploys the commit of each run to the EC2 instance (step 13.5), runs deploy/deploy.sh there, then the smoke test (18.7).
 # The repository and its logs are PUBLIC: no secret value is printed, and no secret is ever put on a command line.
 name: deploy
 
@@ -99,6 +99,26 @@ jobs:
           ssh -i "$RUNNER_TEMP/deploy_key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=30 \
             -o ServerAliveInterval=30 -o LogLevel=ERROR -o StrictHostKeyChecking=accept-new \
             -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" "ubuntu@$EC2_HOST" 'bash -s' <"$RUNNER_TEMP/remote.sh"
+
+      - name: Run the smoke test on the instance
+        timeout-minutes: 5
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          set -euo pipefail
+          # Runs deploy/smoke_test.sh, which the deploy step just put on the instance. It reads its keys from the
+          # .env files there: no secret is sent from GitHub. A red result makes the deploy red; nothing is rolled back.
+          # Only the lines that start with "smoke:" reach this public log. Everything else, also what ssh says
+          # about a failed connection, is dropped.
+          status=0
+          ssh -i "$RUNNER_TEMP/deploy_key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=30 \
+            -o ServerAliveInterval=30 -o LogLevel=ERROR -o StrictHostKeyChecking=accept-new \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" "ubuntu@$EC2_HOST" \
+            'bash /home/ubuntu/issta/deploy/smoke_test.sh' 2>&1 | { grep '^smoke:' || true; } || status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "smoke: the smoke test failed (exit code $status)"
+            exit 1
+          fi
 
       - name: Remove the temporary files
         if: always()

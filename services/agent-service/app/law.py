@@ -56,6 +56,22 @@ def situation_of(case: CaseInfo, offers: list[Offer]) -> Situation:
     )
 
 
+def required_sections(situation: Situation) -> tuple[str, ...]:
+    """The sections a model text must cite in this situation. ONE table for the guardrail, the prompt and the evals."""
+    sections = ["6(a)(2)"]  # the choice between a refund and a replacement flight: every template cites it
+    sections.append("6(a)(3)" if situation.compensation_owed else "6(c)")  # who is owed, or why nobody is
+    if situation.leg == "return":
+        sections.append("3(b)(2)")  # the refund of the return flight is reduced
+    return tuple(sections)
+
+
+def required_passage_numbers(situation: Situation, passages: list[Passage]) -> list[int]:
+    """The numbers ([P1], [P2]...) of the passages that carry a required section, in the order of required_sections.
+    A required section that the law search did not return is left out: nobody can cite a passage that is not there."""
+    given = {passage.section_id: number for number, passage in reversed(list(enumerate(passages, start=1)))}
+    return [given[section] for section in required_sections(situation) if section in given]
+
+
 def template_text(situation: Situation) -> str:
     """The fixed rights text for a situation. Four sentences are fixed; three depend on the situation."""
     # 1. What the traveler may choose (section 6(a)(2)). On the return flight of a round-trip ticket the refund is

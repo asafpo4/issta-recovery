@@ -14,7 +14,7 @@ is reported as unknown_citation and not as a digit or as markup).
 import re
 from dataclasses import dataclass
 
-from app.law import Passage, render_citations
+from app.law import Passage, Situation, render_citations, required_passage_numbers
 
 MIN_CHARS = 60
 MAX_CHARS = 700
@@ -44,6 +44,7 @@ class View:
     plain: str  # raw without the VALID markers: what the text rules look at
     markers: list[str]  # the digits of every marker-like token in raw, in order ("" for [P])
     passages: int  # how many passages were given
+    needed: tuple[int, ...] = ()  # the numbers of the passages the text must cite (empty: no check, see missing_section)
 
 
 def words(pattern: str, flags: int = re.IGNORECASE) -> re.Pattern:
@@ -74,10 +75,10 @@ def is_valid_marker(digits: str, passages: int) -> bool:
     return digits.isdigit() and not digits.startswith("0") and 1 <= int(digits) <= passages
 
 
-def make_view(text: str, passages: int) -> View:
+def make_view(text: str, passages: int, needed: tuple[int, ...] = ()) -> View:
     raw = text.strip()
     plain = MARKER_LIKE.sub(lambda m: "" if is_valid_marker(m.group(1), passages) else m.group(0), raw).strip()
-    return View(raw, plain, [m.group(1) for m in MARKER_LIKE.finditer(raw)], passages)
+    return View(raw, plain, [m.group(1) for m in MARKER_LIKE.finditer(raw)], passages, needed)
 
 
 def has_outside_ascii(view: View) -> bool:
@@ -91,6 +92,12 @@ def too_long(view: View) -> bool:
 
 def unknown_citation(view: View) -> bool:
     return any(not is_valid_marker(digits, view.passages) for digits in view.markers)
+
+
+def missing_section(view: View) -> bool:
+    # Runs last, when every marker is valid. The guardrail used to need ONE citation, not the right ones (18.8d).
+    cited = {int(digits) for digits in view.markers}
+    return any(number not in cited for number in view.needed)
 
 
 RULES = [
@@ -110,13 +117,16 @@ RULES = [
     ("commitment_word", lambda v: COMMITMENT_WORD.search(v.plain) is not None),
     ("meta_text", lambda v: META.search(v.plain) is not None),
     ("markup", lambda v: MARKUP.search(v.plain) is not None),
+    ("missing_section", missing_section),
 ]
 
 
-def check_explanation(text: str, passages: list[Passage]) -> GuardResult:
+def check_explanation(text: str, passages: list[Passage], situation: Situation | None = None) -> GuardResult:
     """The first failing rule gives the code. On success the text is the model text with each marker replaced
-    by "(section X)", taken from the passage with that number."""
-    view = make_view(text, len(passages))
+    by "(section X)", taken from the passage with that number. With a situation, the text must also cite every
+    required section of it (law.required_sections) that is among the passages; without one that check is skipped."""
+    needed = () if situation is None else tuple(required_passage_numbers(situation, passages))
+    view = make_view(text, len(passages), needed)
     for code, rejects in RULES:
         if rejects(view):
             return GuardResult(ok=False, code=code, text="")

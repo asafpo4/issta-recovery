@@ -193,7 +193,7 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 | 15 | Lambda deploy (the last step of `deploy.sh`: zip + `update-function-code` from the t3.medium, its answer discarded) + an EventBridge rule every 15 minutes. The function and rule are made by hand (`infra/README.md`, blocks 17 to 20); port 8000 is open to the world only while the rule is on; the demo replays one cancelled row (block 21). The Lambda does not seed; the fixture stays as the weekly table | Watcher tests from PR 8 unchanged; the INFO log line; the deploy step with a fake `aws`; `make_replay.py` | 1 / 2 |
 | 16 | RAGFlow: new dataset with the law text, `.env` points at its private address | Fake RAGFlow tests unchanged; one manual explain | 0.5 / 1.5 |
 | 17 | Hotel: extra nights abroad, penalty from the policy; cost checks (2,000 NIS, before-trip formula); 18:00 rule | Table-driven cost checks; hotel calls mocked | 2 / 3 |
-| 18 | 20 eval scenarios scored in Langfuse; CD smoke test sends a `CNL` | Smoke test in `deploy.yaml` | 1 / 2 |
+| 18 | Evals scored in Langfuse (23 scenarios, random problems, real-model runs); CD smoke test sends a `CNL` (built: see "PR 18: what was built") | Smoke test in `deploy.yaml` | 1 / 2 |
 
 **Total M3**: build 8.5h + you 17.5h = about 26h. Most of your time here is AWS console work and runbook blocks. This is more than 4 days allow; see "Cut first" and the M2 rule about PR 17.
 
@@ -216,6 +216,33 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 **Expected AWS cost, 09-12 to 15-12** (7 days; t3.medium on ~30h, RAGFlow t3.xlarge on ~10h at ~$0.17/h): Elastic IP ~$0.85, t3.medium disk ~$0.55, t3.medium ~$1.25, RAGFlow ~$1.70, Bedrock (M2 + M3), SQS, SES, Lambda: cents. **Total about $5.** The RAGFlow disk is already billed today, so it adds nothing new.
 
 **15-day rule**: RAGFlow was last started and stopped on 07-12, so it must start again by 22-12.
+
+**PR 18: what was built** (evals and smoke test)
+
+| Part | What it is |
+|---|---|
+| Scores | Q1 (allocation) and Q2 (explanation) are plain code in `app/evals/`: no model judges another model. Q1: valid, first before second, stable, more people before more money, optimal coverage. Q2: required sections cited, no forbidden phrase, template correct |
+| 23 scenarios | 12 allocation (A1 to A12) and 11 explanation (E1 to E11: the 8 situations, then 3 rejected texts). Scripted model answers run through the real code (`python -m app.evals`), offline, 23 of 23 pass |
+| Random problems | `--random`: 200 generated allocation problems (seed 2026), checked by a second, independent checker; `check_allocation` is tested on random allocations that are broken on purpose |
+| Real-model run | `--real`: the same 17 scenarios, N runs each, with the model of the service. Locks: a plan is printed first and a typed `yes` is needed, a hard cap on model calls (default 150), the model id only from `.env`, no PASS or FAIL against a script. `--show-text` prints the text of a wrong run in the terminal only |
+| Langfuse | Scores per run, environments `eval-offline` and `eval-real`; names, numbers and fixed codes only, never a prompt or a model text |
+| Smoke guard and test | A flight `SMK...` makes the agent skip the model, the seat search and the law search. `deploy/smoke_test.sh` creates one such flight, sends a `CNL`, waits for the case end state and the email status `SKIPPED`, and removes its data. A step in `deploy.yaml` runs it after every deploy (runbook block 25) |
+
+**The decision: the model proposes, the code decides.** The model picks an allocation or writes an explanation. The code checks it (the allocation check, the guardrail) and uses the code's own result (`allocate()`, the fixed template) when the check fails. So the evals measure two things: how often the model's answer is accepted, and whether the final result, which the traveler sees, is right. The final result is a hard requirement. The model's own quality is only reported.
+
+**What "fair" means here.** A fair allocation of scarce seats has four properties, and the evals check each one:
+- it is **valid**: no flight gets more travelers than its free seats, and every traveler gets only flights that traveler can take;
+- **first choices come before second choices**: no traveler gets a second option while another traveler's first option is left empty;
+- **more people before more money**: when seats are short, serving more travelers wins over serving fewer travelers with a higher stake;
+- it is **stable**: the same result whatever the order of the list of cases.
+
+**Honest weaknesses** (each has a risk row below)
+- `allocate()` is greedy. In random problems it is exactly optimal in about 96 to 98 percent, and in the worst case it serves half of the best possible.
+- The guardrail checks the shape of the explanation and now the required sections, but not every false statement. One misleading sentence can still pass in one situation (a real run: "you may choose a replacement flight" when none is offered).
+- The law passages are paraphrases, not the official law text. Our law check is by our own reading: it is not legal advice, and a lawyer has not checked it.
+- Law section 6(e), extraordinary circumstances, is not handled (spec, assumption 7).
+- The offer links are plain `http` (no HTTPS in the demo).
+- The price of the real model is not confirmed: the cap on calls, not the price, is the lock.
 
 ---
 
@@ -259,6 +286,18 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 | Docker does not work in the WSL Ubuntu (today: Desktop stub, integration off) | Step 0 on day 1. If it cannot be fixed that day: Postgres installed natively, moto server run with `uv` |
 | The weekly-schedule assumption is wrong for some flights | Projected flights only create bookings and seat blocks; detection uses only the feed and the webhook, so a wrong projection gives a booking that is never disrupted, not a false cancellation |
 | The fixture covers only some weekdays (one download covers about 4) | Seeding uses only the covered weekdays until the download script is re-run on a Saturday or Sunday (adds Sat, Sun, Mon) |
+
+**PR 18 (evals)**
+
+| Risk | What we do |
+|---|---|
+| `allocate()` is greedy: not always optimal (96 to 98 percent of random problems, worst case half) | Measured and reported, not hidden. The traveler never gets an invalid result: the check is exact. Better search is out of scope |
+| The guardrail checks shape and required sections, not every false statement | The Q2 score catches it in the evals (forbidden phrases). In production one sentence can pass in one situation: stated in the spec |
+| The passages are paraphrases, not the official law | The wording was checked against our reading of the law. Said in the spec and here |
+| The law check is by our reading: not legal advice | The explanation says only what the passages say. A lawyer's check is not part of this project |
+| The offer links are plain `http` | Accepted for the demo (spec: no HTTPS in demo). Long random one-case links that expire |
+| The real model costs money, and its price is not confirmed | `--real` prints a plan, needs a typed `yes` and has a hard cap on calls |
+| A failed smoke test turns the deploy red, with no rollback | Intended: the new version stays, the line says which check failed. Runbook block 25 |
 
 **From moving to AWS late**
 

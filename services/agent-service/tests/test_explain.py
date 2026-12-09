@@ -5,7 +5,8 @@ import re
 
 import pytest
 
-from app.explain import (GENERIC_HINT, PROMPT_AFTER_DATA, PROMPT_BEFORE_DATA, RETRY_HINTS, Draft,
+from app.explain import (GENERIC_HINT, PROMPT_AFTER_DATA, PROMPT_DATA_INTRO, PROMPT_RULES, REQUIRED_SECTION,
+                         PROMPT_BEFORE_DATA, RETRY_HINTS, Draft,
                          build_explain_prompt, explain_once)
 from app.explain_guardrail import RULES, check_explanation
 from app.law import Passage, Situation
@@ -171,7 +172,9 @@ def test_the_prompt_without_a_code_is_unchanged():
         "situation:", "leg: outbound", "replacement_flights_offered: yes", "compensation_owed: yes", "passages:",
         f"[P1] {PASSAGES[0].text}", f"[P2] {PASSAGES[1].text}",
     ])
-    expected = PROMPT_BEFORE_DATA + data + PROMPT_AFTER_DATA
+    # 18.8d: the block of the required citations sits between the rules and the data (only 6(a)(2) is among the
+    # two passages of this test: 6(a)(3) was not returned, so it is not demanded).
+    expected = PROMPT_RULES + REQUIRED_SECTION.format(markers="[P1]") + PROMPT_DATA_INTRO + data + PROMPT_AFTER_DATA
     assert prompt() == build_explain_prompt(SITUATION, PASSAGES, None) == expected
     assert "previous answer" not in expected
 
