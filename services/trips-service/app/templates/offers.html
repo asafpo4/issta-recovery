@@ -1,60 +1,71 @@
 {% extends "base.html" %}
+{% from "steps.html" import steps %}
 {% block title %}Your offers{% endblock %}
 {# Only a page with an explanation gets the rule: the line break of the text is kept by CSS, not by |safe. #}
-{% block style %}{% if explanation %}.rights { white-space: pre-line; }{% endif %}{% endblock %}
+{% block style %}{% if explanation %}.rights-text { white-space: pre-line; }{% endif %}{% endblock %}
 {% block body %}
+{{ steps(1) }}
+<header class="hero">
 {% if delayed %}
 <h1>Your flight is delayed</h1>
-<p>New time: {{ new_time }} (Israel time)</p>
+<p class="lead">New time: {{ new_time }} (Israel time)</p>
 {% elif late_by %}
 <h1>Your flight is delayed by {{ late_by }}</h1>
-<p>By law a delay of 8 hours or more counts as a cancellation. You can choose to fly on it.</p>
+<p class="lead">By law a delay of 8 hours or more counts as a cancellation. You can choose to fly on it.</p>
 {% else %}
 <h1>Your flight was cancelled</h1>
 {% endif %}
+</header>
 {% if alternatives %}
 {% if alternatives|selectattr('held')|list %}
 <p>We are holding these alternatives for you.</p>
 {% endif %}
 {% for a in alternatives %}
-<div class="offer">
-  <h2>Option {{ loop.index }}</h2>
-  <p>Flight {{ a.flight_number }}, {{ a.route }}<br>
-     Departs {{ a.departs }} (Israel time)<br>
-     Compensation: {{ a.compensation }}</p>
-  {% if a.own_flight %}<p>This is your own flight, at its new time.</p>{% endif %}
+<section class="card">
+  <div class="card-head">
+    <h2>Option {{ loop.index }}</h2>
+    {% if a.held %}
+    <span class="chip chip-ok">Held until {{ a.held_until }} (Israel time)</span>
+    {% else %}
+    <span class="chip chip-danger">This hold ended: no longer held.</span>
+    {% endif %}
+  </div>
+  <p class="route-line">Flight {{ a.flight_number }}, {{ a.route }}</p>
+  <p class="row">{% if a.direction == "A" %}Arrives in Israel {{ a.departs }}{% else %}Departs {{ a.departs }} (Israel time){% endif %}</p>
+  <p class="row">Compensation: {{ a.compensation }}</p>
+  {% if a.own_flight %}<div class="notice"><p>This is your own flight, at its new time.</p></div>{% endif %}
   {% if a.hotel %}<p>{{ a.hotel }}</p>{% endif %}
-  {% if a.held %}
-  <p class="muted">Held until {{ a.held_until }} (Israel time)</p>
-  {% else %}
-  <p class="muted">This hold ended: no longer held.</p>
-  {% endif %}
   {% if a.held %}
   <form method="post" action="/offers/{{ token }}/choose">
     <input type="hidden" name="offer_id" value="{{ a.id }}">
-    <button type="submit">Choose this flight</button>
+    <button type="submit" class="primary">Choose this flight</button>
   </form>
   {% endif %}
-</div>
+</section>
 {% endfor %}
 {% else %}
-<p>We could not find an alternative for you. Please contact an Issta representative.</p>
+<div class="notice notice-warn"><p>We could not find an alternative for you. Please contact an Issta representative.</p></div>
 {% endif %}
 {% if refund %}
-<div class="offer">
-  <h2>Refund</h2>
-  <p>Refund: {{ refund.amount }}<br>
-     Compensation with the refund: {{ refund.compensation }}</p>
+<section class="card">
+  <div class="card-head">
+    <h2>Refund</h2>
+    <span class="chip">Valid until {{ refund.valid_until }} (Israel time)</span>
+  </div>
+  <p class="row">Refund: {{ refund.amount }}</p>
+  <p class="row">Compensation with the refund: {{ refund.compensation }}</p>
   {% if refund.hotel %}<p>{{ refund.hotel }}</p>{% endif %}
-  <p class="muted">Valid until {{ refund.valid_until }} (Israel time)</p>
   <form method="post" action="/offers/{{ token }}/choose">
     <input type="hidden" name="offer_id" value="{{ refund.id }}">
     <button type="submit">Choose the refund</button>
   </form>
-</div>
+</section>
 {% endif %}
 {% if explanation %}
-<div class="rights">{{ explanation }}</div>
+<details class="panel" open>
+  <summary>Your rights under the law</summary>
+  <div class="panel-body rights-text">{{ explanation }}</div>
+</details>
 {% endif %}
-{% if demo_back %}<p><a href="/demo">Back to the demo page</a></p>{% endif %}
+{% if demo_back %}<p class="back"><a href="/demo">Back to the demo page</a></p>{% endif %}
 {% endblock %}

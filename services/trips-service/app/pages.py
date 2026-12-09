@@ -42,6 +42,9 @@ router = APIRouter(tags=["pages"])
 TEMPLATES_DIR = Path(__file__).with_name("templates")
 # autoescape=True: every {{ value }} is HTML-escaped. StrictUndefined: a typo in a template is an error, not an empty string.
 ENV = Environment(loader=FileSystemLoader(TEMPLATES_DIR), autoescape=True, undefined=StrictUndefined)
+# The shared CSS is our own file, read once. base.html puts it inline in every page: the CSP allows inline style
+# only, so a second file would need a new route and a new CSP.
+ENV.globals["ui_css"] = (TEMPLATES_DIR / "ui.css").read_text(encoding="utf-8")
 
 # secrets.token_urlsafe(32) gives exactly 43 characters from this alphabet. Anything else cannot be a token.
 TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -110,6 +113,7 @@ def _offer_view(row, now: datetime) -> dict:
         "id": offer_id,
         "kind": kind,
         "flight_number": number,
+        "direction": direction,  # D or A: the page says "Departs" or "Arrives in Israel"
         "route": route_text(direction, airport),
         "departs": format_time(scheduled),
         "compensation": compensation_text(compensation, row[16]),

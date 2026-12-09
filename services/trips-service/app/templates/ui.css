@@ -1,0 +1,215 @@
+/* The shared design of the traveler pages. Read once at import and put inline into base.html, so the page has no
+   second request and the CSP does not change. System fonts only. Logical properties only (start/end, not
+   left/right), so a right-to-left page needs no second stylesheet. */
+
+:root {
+  --bg: #f4f6fa;
+  --surface: #ffffff;
+  --text: #1a2230;
+  --muted: #566274;
+  --border: #d3d9e2;
+  --accent: #1d5bbf;
+  --accent-text: #ffffff;
+  --focus: #b45309;
+  --ok-bg: #dff3e6;
+  --ok-text: #14562a;
+  --warn-bg: #fff1d1;
+  --warn-text: #774700;
+  --danger-bg: #fde3e3;
+  --danger-text: #8a1b1b;
+  --info-bg: #e2ecfb;
+  --info-text: #163f86;
+  --radius: 12px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e131b;
+    --surface: #18202c;
+    --text: #e8edf4;
+    --muted: #a6b2c2;
+    --border: #2d3949;
+    --accent: #8ab8ff;
+    --accent-text: #0a1a33;
+    --focus: #fbbf24;
+    --ok-bg: #173a24;
+    --ok-text: #a7e6bd;
+    --warn-bg: #43330d;
+    --warn-text: #fbd98a;
+    --danger-bg: #4a1d1d;
+    --danger-text: #ffb4b4;
+    --info-bg: #1b2f52;
+    --info-text: #b9d3ff;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, "Noto Sans Hebrew", sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+  max-width: 40rem;
+  margin-inline: auto;
+  margin-block: 0;
+  padding-block: var(--space-5) var(--space-6);
+  padding-inline: var(--space-4);
+}
+
+h1 { font-size: 1.625rem; line-height: 1.25; margin-block: 0 var(--space-2); }
+h2 { font-size: 1.25rem; line-height: 1.3; margin-block: 0; }
+p { margin-block: 0 var(--space-3); }
+a { color: var(--accent); }
+
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.muted { color: var(--muted); }
+
+/* The title area at the top of a page. */
+.hero { margin-block: var(--space-5) var(--space-4); }
+.lead { color: var(--muted); font-size: 1.0625rem; margin-block-end: 0; }
+
+/* Progress strip: Offer, Review, Confirmed. */
+.steps {
+  display: flex;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  counter-reset: step;
+}
+.step {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  text-align: center;
+  font-size: 0.875rem;
+  color: var(--muted);
+  border-block-start: 4px solid var(--border);
+  padding-block-start: var(--space-2);
+}
+.step-dot {
+  counter-increment: step;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  font-weight: 700;
+}
+.step-dot::before { content: counter(step); }
+.step.is-done { border-block-start-color: var(--accent); color: var(--text); }
+.step.is-done .step-dot { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.step.is-done .step-dot::before { content: "\2713"; }
+.step.is-current { border-block-start-color: var(--accent); color: var(--text); font-weight: 700; }
+.step.is-current .step-dot { border-color: var(--accent); color: var(--accent); }
+
+/* Card: one alternative, the refund, a confirmed choice. */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-4);
+  margin-block: var(--space-4);
+}
+.card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-block-end: var(--space-3);
+}
+.route-line { font-size: 1.125rem; font-weight: 700; margin-block-end: var(--space-2); }
+.row { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-block-end: var(--space-1); }
+.label { color: var(--muted); }
+.card form { margin-block-start: var(--space-4); }
+
+/* Status chip: the meaning is in the text, the color only helps. */
+.chip {
+  display: inline-block;
+  padding: var(--space-1) var(--space-3);
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  background: var(--info-bg);
+  color: var(--info-text);
+}
+.chip-ok { background: var(--ok-bg); color: var(--ok-text); }
+.chip-warn { background: var(--warn-bg); color: var(--warn-text); }
+.chip-danger { background: var(--danger-bg); color: var(--danger-text); }
+
+/* Buttons: real button elements, at least 44 px high. */
+button, .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding-block: var(--space-2);
+  padding-inline: var(--space-5);
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+button.primary { background: var(--accent); color: var(--accent-text); }
+.card button { inline-size: 100%; }
+@media (min-width: 30rem) {
+  .card button { inline-size: auto; }
+}
+
+/* Notice box: a short message with a colored edge at the start side. */
+.notice {
+  background: var(--info-bg);
+  color: var(--info-text);
+  border-inline-start: 4px solid var(--accent);
+  border-radius: 8px;
+  padding: var(--space-3) var(--space-4);
+  margin-block: var(--space-4);
+}
+.notice p { margin: 0; }
+.notice p + p { margin-block-start: var(--space-2); }
+.notice-warn { background: var(--warn-bg); color: var(--warn-text); border-inline-start-color: var(--warn-text); }
+
+/* Collapsible block. */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-block: var(--space-5) var(--space-4);
+}
+.panel summary {
+  min-height: 44px;
+  padding: var(--space-3) var(--space-4);
+  font-weight: 700;
+  cursor: pointer;
+}
+.panel-body {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-block-start: 1px solid var(--border);
+}
+
+.back { margin-block-start: var(--space-5); }
+
+/* Print: the confirmation can be saved as a PDF. Black on white, no buttons. */
+@media print {
+  body { background: #ffffff; color: #000000; max-inline-size: none; padding: 0; }
+  .card, .panel { border-color: #000000; break-inside: avoid; }
+  button, .back, .steps { display: none; }
+}

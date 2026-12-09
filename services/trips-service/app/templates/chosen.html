@@ -1,35 +1,39 @@
 {% extends "base.html" %}
+{% from "steps.html" import steps %}
 {% block title %}Your choice{% endblock %}
 {% block body %}
+{{ steps(3) }}
+<header class="hero">
 {% if done %}
 <h1>Your choice is confirmed</h1>
 {% else %}
 <h1>We recorded your choice</h1>
-<p>We have not finished it yet. We are still finishing it now.</p>
+<p class="lead">We have not finished it yet. We are still finishing it now.</p>
 {% endif %}
+</header>
 {% if chosen and chosen.kind == "ALTERNATIVE" %}
-<div class="offer">
-  <p>Flight {{ chosen.flight_number }}, {{ chosen.route }}<br>
-     Departs {{ chosen.departs }} (Israel time)<br>
-     Compensation: {{ chosen.compensation }}</p>
+<section class="card">
+  <p class="route-line">Flight {{ chosen.flight_number }}, {{ chosen.route }}</p>
+  <p class="row">{% if chosen.direction == "A" %}Arrives in Israel {{ chosen.departs }}{% else %}Departs {{ chosen.departs }} (Israel time){% endif %}</p>
+  <p class="row">Compensation: {{ chosen.compensation }}</p>
   {% if chosen.hotel %}<p>{{ chosen.hotel }}</p>{% endif %}
-</div>
-{% if done %}<p>Your seats are confirmed.</p>{% endif %}
+  {% if done %}<p class="chip chip-ok">Your seats are confirmed.</p>{% endif %}
+</section>
 {% elif chosen %}
-<div class="offer">
-  <p>Refund: {{ chosen.amount }}<br>
-     Compensation with the refund: {{ chosen.compensation }}</p>
+<section class="card">
+  <p class="row">Refund: {{ chosen.amount }}</p>
+  <p class="row">Compensation with the refund: {{ chosen.compensation }}</p>
   {% if chosen.hotel %}<p>{{ chosen.hotel }}</p>{% endif %}
-</div>
-{% if done %}<p>{% if delayed %}Your refund is recorded.{% else %}Your booking is cancelled.{% endif %}</p>{% endif %}
+  {% if done %}<p class="chip chip-ok">{% if delayed %}Your refund is recorded.{% else %}Your booking is cancelled.{% endif %}</p>{% endif %}
+</section>
 {% endif %}
-{% if hotel_contact %}<p>{{ hotel_contact }}</p>{% endif %}
-{% if demo_back %}<p><a href="/demo">Back to the demo page</a></p>{% endif %}
+{% if hotel_contact %}<div class="notice notice-warn"><p>{{ hotel_contact }}</p></div>{% endif %}
 {% if not done and chosen %}
 <p class="muted">Press the button to try again. It is safe to press it more than once.</p>
 <form method="post" action="/offers/{{ token }}/choose">
   <input type="hidden" name="offer_id" value="{{ chosen.id }}">
-  <button type="submit">Finish now</button>
+  <button type="submit" class="primary">Finish now</button>
 </form>
 {% endif %}
+{% if demo_back %}<p class="back"><a href="/demo">Back to the demo page</a></p>{% endif %}
 {% endblock %}
