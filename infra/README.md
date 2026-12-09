@@ -1415,6 +1415,97 @@ These steps need one offer email on your verified address. Start a cancellation 
 
 **Fail:** a page with no style (plain text), a Hebrew page that reads from left to right, a link that drops the language, or a name or an email in the calendar file. Write the step number and what you saw.
 
+## Block 28: check that every flight has a verified booking (PR 20, own)
+
+**Purpose:** prove that every future flight with a booking, outbound or return, has at least one booking with your verified address, so a cancellation of any such flight sends you an email. **Creates:** nothing on AWS. It reads the database only; the repair itself is the seed, which runs by itself. **Cost:** $0. **Needs:** the instance running with the deploy of PR 20, and the `SES_VERIFIED_TO` secret set (block 10). *(own)*
+
+**What changes.** The seed gives your address to a few fake bookings, chosen so that one booking covers its outbound and its return flight when both need it. It changes only a booking that has no case, so no traveler who got a notification is touched, and it never takes an address away. The repair runs by itself at every boot and every deploy (`asaf-issta-seed.service`), so the next deploy after the merge repairs the live data. The checks below only look.
+
+### 28.1 Before: take the numbers
+
+Run this on the **Instance**. It opens a helper called `q` in this shell only. The address is read from the service env file into one variable; it is not printed and not kept in the shell history (the history holds only the text below). Do not run `cat` or `grep` on the env file.
+
+```bash
+cd /home/ubuntu/issta
+q() { V="$(sed -n 's/^SES_VERIFIED_TO=//p' services/trips-service/.env)" sudo -E docker compose -f deploy/compose.yaml --env-file .env exec -T -e V postgres sh -c 'psql -U issta -d issta -v ON_ERROR_STOP=1 -v "verified=$V"'; }
+[ -n "$(sed -n 's/^SES_VERIFIED_TO=//p' services/trips-service/.env)" ] && echo "address is set" || echo "address is MISSING"
+```
+
+**Expected:** `address is set`. If it says `MISSING`, stop: set the secret and deploy first (block 10).
+
+**Query B**, counts only. Write the numbers down:
+
+```bash
+q <<'SQL'
+SET search_path TO trips;
+SELECT count(*) FILTER (WHERE lower(trim(traveler_email)) = lower(trim(:'verified'))) AS verified_bookings,
+       count(*) AS active_bookings
+FROM booking WHERE status = 'ACTIVE';
+SQL
+```
+
+**Expected:** two numbers, and `verified_bookings` is much smaller than `active_bookings` (about a quarter to a third at the end).
+
+**Query C**, the safety check, before the repair. It looks only at bookings that have a case. The fingerprint is a hash of each booking number with a yes or no for "has your address", so it hides the address:
+
+```bash
+q <<'SQL'
+SET search_path TO trips;
+SELECT count(*) AS bookings_with_a_case,
+       count(*) FILTER (WHERE lower(trim(b.traveler_email)) = lower(trim(:'verified'))) AS with_your_address,
+       md5(COALESCE(string_agg(b.id::text || ':' || (lower(trim(b.traveler_email)) = lower(trim(:'verified')))::text,
+                               ',' ORDER BY b.id), '')) AS fingerprint
+FROM booking b
+WHERE EXISTS (SELECT 1 FROM case_ c WHERE c.booking_id = b.id);
+SQL
+```
+
+Write down the three values.
+
+**Query A**, the flights that have no verified booking:
+
+```bash
+q <<'SQL'
+SET search_path TO trips;
+SELECT f.flight_number, f.direction, f.scheduled_time
+FROM flight f
+JOIN segment s ON s.flight_id = f.id AND s.status <> 'cancelled'
+JOIN booking b ON b.id = s.booking_id AND b.status = 'ACTIVE'
+WHERE f.scheduled_time > now()
+  AND NOT EXISTS (SELECT 1 FROM disruption d WHERE d.flight_id = f.id)
+GROUP BY f.id
+HAVING bool_or(lower(trim(b.traveler_email)) = lower(trim(:'verified'))) IS NOT TRUE
+ORDER BY f.scheduled_time;
+SQL
+```
+
+**Expected before the repair:** many rows (every return flight whose bookings are all fake, at least). Write down the row count at the bottom, `(N rows)`.
+
+### 28.2 Run the repair
+
+It runs by itself at the next boot or deploy. To run it now by hand, on the **Instance**:
+
+```bash
+sudo systemctl start asaf-issta-seed.service
+sudo journalctl -u asaf-issta-seed --since "5 min ago" | grep "repair:"
+```
+
+**Expected:** one line, `repair: N bookings got the verified address, M flights left uncovered (all their bookings have cases)`. A second run says `repair: 0 bookings got the verified address, ...`. If there is no address, the line is `repair: skipped, no verified address is set`. The line holds counts only, never an address. `M` is normally 0; it is more than 0 only for a flight where every booking already has a case.
+
+### 28.3 After: the same three queries
+
+Run query A, query B and query C again, exactly as in 28.1 (the helper `q` stays open in this shell; if you opened a new one, run the first block of 28.1 again).
+
+| Query | Expected after the repair |
+|---|---|
+| A | `(0 rows)`. If a row is left, its flight has only bookings with a case: that matches `M` in the log line. |
+| B | `verified_bookings` is higher than before, by exactly `N` of the log line. `active_bookings` is the same. |
+| C | The same three values as before: `bookings_with_a_case`, `with_your_address` and `fingerprint`. The repair never changes a booking that has a case. |
+
+**Fail:** rows in A with `M` equal to 0, a different `fingerprint` in C (**stop**: write down both values and do not run anything else), or `verified_bookings` that grew by more than `N`. Write the three results and what you saw.
+
+**To repeat:** run 28.2 again. Nothing needs a reset.
+
 ## Results (PR 11)
 
 Fill in "pass" or "fail" and a short note. No addresses, IDs or keys.

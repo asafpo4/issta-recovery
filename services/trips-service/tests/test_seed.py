@@ -162,11 +162,25 @@ def test_weekday_with_no_flights_gives_no_bookings(table, tmp_path):
     assert plan_bookings(only_tuesday, monday, SeedParams(horizon_days=1), set(), 1000, {}) == []
 
 
-def test_verified_email_goes_to_one_booking_per_flight(table):
+def test_verified_email_covers_every_future_flight_with_few_bookings(table):
+    # Task 3b-1: was "one booking per outbound flight". Now every future flight, D or A, has one, and a booking
+    # can cover two of them, so there are never more verified bookings than flights.
     mine = "verified@example.org"
     with_email = plan(table, verified_email=mine)
-    flights = {b.outbound.flight_number + str(b.outbound.scheduled_time) for b in with_email}
-    assert sum(b.traveler_email == mine for b in with_email) == len(flights)
+    flights = {
+        (x.flight_number, x.direction, x.scheduled_time)
+        for b in with_email
+        for x in (b.outbound, b.return_flight)
+        if x.scheduled_time > NOW
+    }
+    covered = {
+        (x.flight_number, x.direction, x.scheduled_time)
+        for b in with_email
+        if b.traveler_email == mine
+        for x in (b.outbound, b.return_flight)
+    }
+    assert flights <= covered
+    assert sum(b.traveler_email == mine for b in with_email) <= len(flights)
     assert all(b.traveler_email.endswith("@example.com") for b in plan(table))
 
 
@@ -213,7 +227,7 @@ def test_every_booking_has_two_segments_and_the_cap_holds(db, table):
     seed(db, table, NOW, SeedParams(cap=60))
     assert count(db, "segment") == 2 * count(db, "booking")
     assert 0 < db.execute("SELECT sum(passenger_count) FROM booking").fetchone()[0] <= 60
-    _, active, _ = read_state(db, NOW)
+    _, active, _, _ = read_state(db, NOW)
     assert active == db.execute("SELECT sum(passenger_count) FROM booking").fetchone()[0]
 
 
