@@ -9,7 +9,7 @@
 {% block body %}
 <h1>Demo{% if local %} (local only){% endif %}</h1>
 
-<h2>Flights with active bookings</h2>
+<h2>Flights with active bookings: outbound</h2>
 <table>
   <tr><th>Flight</th><th>Route</th><th>Departs (Israel time)</th><th>Days to departure</th><th>Passengers</th><th></th></tr>
   {% for f in flights %}
@@ -34,9 +34,34 @@
   <tr><td colspan="6">No flights.</td></tr>
   {% endfor %}
 </table>
+<h2>Flights with active bookings: return</h2>
+<table>
+  <tr><th>Flight</th><th>Route</th><th>Departs (Israel time)</th><th>Days to departure</th><th>Passengers</th><th></th></tr>
+  {% for f in return_flights %}
+  <tr class="flight">
+    <td>{{ f.flight_number }}<br><small>{{ f.leg_label }} (Return leg of a round trip)</small></td>
+    <td>{{ f.route }}</td>
+    <td>{{ f.departs }}</td>
+    <td class="days">{{ f.days }}</td>
+    <td class="passengers">{{ f.passengers }}</td>
+    <td>
+      <form method="post" action="/demo/cancel">
+        {% if form_token %}<input type="hidden" name="form_token" value="{{ form_token }}">{% endif %}
+        <input type="hidden" name="flight_id" value="{{ f.id }}">
+        <button type="submit">Cancel</button>
+        {% for minutes, label in time_changes.items() %}
+        <button type="submit" formaction="/demo/delay" name="minutes" value="{{ minutes }}">{{ label }}</button>
+        {% endfor %}
+      </form>
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6">No return flights.</td></tr>
+  {% endfor %}
+</table>
 <p class="muted">Notice bands, by days to departure: 14.0 or more, 7.0 to under 14.0, under 7.0.
 The shown days are rounded down to one decimal.<br>
-Flights that already left are not shown: a traveler abroad is handled in M2.</p>
+Flights that already left are not shown.</p>
 
 <h2>Timers</h2>
 <form method="post" action="/demo/timers">

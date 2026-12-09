@@ -184,13 +184,12 @@ def test_only_active_confirmed_outbound_flights_are_listed(api, db):
     add_flight_with_booking(db, flight_number="6HOK1", **when)
     add_flight_with_booking(db, flight_number="6HREF", booking_status="REFUNDED", **when)
     add_flight_without_booking(db, flight_number="6HNOB", **when)
-    add_flight_with_booking(db, flight_number="6HRET", leg="return", **when)
     cancelled = add_flight_with_booking(db, flight_number="6HCAN", **when)
     db.execute("UPDATE segment SET status = 'cancelled' WHERE flight_id = %s", (cancelled,))
     db.commit()
     html = api.get("/demo").text
     assert "6HOK1" in html
-    for hidden in ("6HREF", "6HNOB", "6HRET", "6HCAN"):
+    for hidden in ("6HREF", "6HNOB", "6HCAN"):
         assert hidden not in html
 
 
@@ -222,7 +221,8 @@ def test_the_days_are_never_negative(api, db):
 
 def test_the_page_says_that_flights_that_left_are_not_shown(api):
     html = api.get("/demo").text
-    assert "Flights that already left are not shown: a traveler abroad is handled in M2." in html
+    assert "Flights that already left are not shown." in html
+    assert "M2" not in html
 
 
 def test_the_page_has_the_notice_legend(api):
@@ -294,11 +294,10 @@ def test_a_body_that_is_too_big_is_404_and_calls_nobody(api, db, suppliers):
 def test_a_flight_that_is_not_in_the_table_cannot_be_cancelled(api, db, suppliers):
     when = in_days(5)
     refunded = add_flight_with_booking(db, flight_number="6HREF", booking_status="REFUNDED", **when)
-    returning = add_flight_with_booking(db, flight_number="6HRET", leg="return", **when)
     unbooked = add_flight_with_booking(db, flight_number="6HUNB", **when)
     db.execute("UPDATE segment SET status = 'cancelled' WHERE flight_id = %s", (unbooked,))
     db.commit()
-    for flight_id in (refunded, returning, unbooked):
+    for flight_id in (refunded, unbooked):
         assert cancel(api, flight_id).status_code == 404
     assert suppliers.requests == []
 
