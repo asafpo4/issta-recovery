@@ -1196,6 +1196,8 @@ ssh -i <your-ragflow-key> -L 8080:localhost:80 ubuntu@<ragflow-public-ip>
 
 If step 6 shows the header joined to the text, or missing: stop.
 
+After the passages change in a later PR, replace the 7 files in the dataset: make the files again (block 22.1), delete the 7 old rows, upload the new files, select the 7 rows and **Parse** (steps 4 to 6).
+
 ### 22.4 The API key
 
 1. Your avatar → **API**. → The API page. Do not delete an existing key.
