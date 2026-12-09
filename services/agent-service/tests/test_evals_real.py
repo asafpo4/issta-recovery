@@ -149,7 +149,7 @@ def test_the_real_scenarios_are_the_seventeen_of_the_plan():
 
 def test_every_scenario_is_either_real_or_left_out_with_a_reason():
     left = set(real_run.LEFT_OUT)
-    assert left == {"A9", "A10", "A12", "E9", "E10"}
+    assert left == {"A9", "A10", "A12", "E9", "E10", "E11"}
     assert left.isdisjoint(REAL_NAMES)
     assert all(reason.strip() for reason in real_run.LEFT_OUT.values())
     assert {s.name for s in runner.SCENARIOS} == left | set(REAL_NAMES)
@@ -186,7 +186,7 @@ def test_the_plan_numbers_for_the_default_run():
     assert plan.max_calls == 136 and plan.cap == 150
     assert plan.max_cost > Decimal(0)
     lines = "\n".join(plan_lines(plan))
-    for text in ("Scenarios (17)", "Left out (5)", "Runs per scenario: 4", "Maximum model calls: 136",
+    for text in ("Scenarios (17)", "Left out (6)", "Runs per scenario: 4", "Maximum model calls: 136",
                  "Hard cap: 150", "Estimated maximum cost", MODEL_ID):
         assert text in lines
     assert "NOT CONFIRMED" in lines  # the price was not confirmed from the pricing page
@@ -370,17 +370,17 @@ def test_the_report_holds_no_prompt_no_model_text_and_no_key(capsys):
 # ------------------------------------------------------------------------------------------------ hard failures
 def test_a_hard_threshold_failing_in_a_run_gives_exit_1_and_names_the_scenario_and_run(capsys):
     good = explanation_text("E1")
-    # A text that the guardrail accepts but that forgets the compensation section 6(a)(3): final_correct fails.
+    # A text that the guardrail accepts (it cites every required section) but that denies the compensation: final_correct fails.
     scenario = scenario_by_name("E1")
     passages = FileRetriever(LAW_FILE).search(search_query(Situation(*scenario.situation)), MAX_PASSAGES)
     weak = _with_markers("You may choose a refund or a replacement flight, as you prefer {6(a)(2)}. "
-                         "No compensation is owed when you were told long enough before the flight {6(c)}.", passages)
+                         "You are not entitled to compensation, whatever the notice was {6(a)(3)}.", passages)
     code, _ = go(["--real", "--runs", "2"], FakeLlm([good, weak]), names=("E1",))
     out = capsys.readouterr().out
     assert code == 1
     assert "FAIL: E1 run 2: final_correct=0" in out
     assert "E1 run 1" not in "".join(line for line in out.splitlines() if line.startswith("FAIL"))
-    assert "missing_section:6(a)(3)" in out  # the code of the problem, our own table, no text of the model
+    assert "forbidden_phrase:you are not entitled" in out  # the code of the problem, our own table, no text of the model
 
 
 def test_a_good_run_of_the_same_scenario_exits_0(capsys):
@@ -539,7 +539,7 @@ def test_without_real_the_offline_run_is_unchanged_and_never_touches_the_real_mo
     monkeypatch.setattr(real_run, "main_real", boom)
     assert runner.main([]) == 0
     out = capsys.readouterr().out
-    assert out.splitlines()[-1].startswith("22 scenarios: 22 passed, 0 failed")
+    assert out.splitlines()[-1].startswith("23 scenarios: 23 passed, 0 failed")
 
 
 def test_real_is_routed_to_the_real_mode_and_the_usage_names_both_forms(monkeypatch, capsys):

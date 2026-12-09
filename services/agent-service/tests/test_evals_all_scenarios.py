@@ -26,7 +26,7 @@ from app.llm_allocation import parse_allocation
 
 ALLOCATION = [s for s in SCENARIOS if isinstance(s, AllocationScenario)]
 EXPLANATION = [s for s in SCENARIOS if isinstance(s, ExplanationScenario)]
-NAMES = [f"A{n}" for n in range(1, 13)] + [f"E{n}" for n in range(1, 11)]
+NAMES = [f"A{n}" for n in range(1, 13)] + [f"E{n}" for n in range(1, 12)]
 
 # The table of the plan: what each Q1 scenario must decide. (source, reason, model calls)
 PLAN_Q1 = {
@@ -66,10 +66,10 @@ def results():
 
 
 # ------------------------------------------------------------------------------------------------ the data
-def test_the_twenty_two_scenarios_are_there_in_the_order_of_the_plan():
-    # A1 to A12 and E1 to E8 are the table of the plan, E9 and E10 are the two added ones.
+def test_the_twenty_three_scenarios_are_there_in_the_order_of_the_plan():
+    # A1 to A12 and E1 to E8 are the table of the plan, E9, E10 and E11 are the three added ones.
     assert [s.name for s in SCENARIOS] == NAMES
-    assert len(ALLOCATION) == 12 and len(EXPLANATION) == 10
+    assert len(ALLOCATION) == 12 and len(EXPLANATION) == 11
 
 
 def test_names_are_unique_and_scenario_by_name_finds_each():
@@ -119,7 +119,7 @@ def test_explanation_scenario_data_is_consistent(scenario):
 
 # ------------------------------------------------------------------------------------------------ coverage
 def test_the_first_eight_explanation_scenarios_cover_all_eight_situations_once():
-    # E9 and E10 repeat a situation on purpose: they are about the guardrail, not about a new situation.
+    # E9, E10 and E11 repeat a situation on purpose: they are about the guardrail, not about a new situation.
     situations = [Situation(*s.situation) for s in EXPLANATION[:8]]
     assert len(situations) == 8 and len(set(situations)) == 8
     assert set(situations) == set(SITUATIONS)
@@ -156,19 +156,19 @@ def test_the_kinds_really_show_in_the_data():
 
 
 # ------------------------------------------------------------------------------------------------ the run
-def test_the_runner_passes_all_twenty_two(results):
-    assert len(results) == 22
+def test_the_runner_passes_all_twenty_three(results):
+    assert len(results) == 23
     for name, result in results.items():
         assert result.passed, f"{name}: {result.failures}"
 
 
-def test_main_exits_0_and_prints_twenty_two_rows(capsys):
+def test_main_exits_0_and_prints_twenty_three_rows(capsys):
     assert runner.main([]) == 0
     out = capsys.readouterr().out.splitlines()
     rows = [line for line in out if line.split() and line.split()[0] in set(NAMES)]
     assert [line.split()[0] for line in rows] == NAMES
     assert all(line.split()[2] == "PASS" for line in rows)
-    assert out[-1].startswith("22 scenarios: 22 passed, 0 failed")
+    assert out[-1].startswith("23 scenarios: 23 passed, 0 failed")
 
 
 @pytest.mark.parametrize("name", [n for n in PLAN_Q1])

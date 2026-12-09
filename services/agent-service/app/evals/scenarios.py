@@ -1,5 +1,5 @@
-"""The 20 eval scenarios of the plan (18.3 and 18.8a), as plain data a person can read: A1 to A12 (Q1, the
-allocation) and E1 to E8 (Q2, the explanation, one per situation), then E9 and E10 (Q2, a rejected text). The five
+"""The 23 eval scenarios of the plan (18.3, 18.8a and 18.8d), as plain data a person can read: A1 to A12 (Q1, the
+allocation) and E1 to E8 (Q2, the explanation, one per situation), then E9, E10 and E11 (Q2, a rejected text). The five
 minimum ones are A2, A3, A9, E1, E8.
 
 A scenario says WHAT is special, WHICH question it answers (Q1 or Q2) and WHAT the expected result is. The runner
@@ -479,7 +479,27 @@ E10 = ExplanationScenario(
     expected_first_code="commitment_word",
 )
 
-SCENARIOS: tuple = (A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, E1, E2, E3, E4, E5, E6, E7, E8, E9, E10)
+E11 = ExplanationScenario(
+    name="E11",
+    title="Outbound, replacement flights, compensation owed: the first text leaves out a required section",
+    special="The same situation as E1 and E9. The first scripted text is well formed (no digit, no amount, a "
+            "citation) but cites only 6(a)(2) and 6(c): it never cites 6(a)(3), the compensation. The old guardrail "
+            "let such a text through. The second scripted text is the answer to the retry and is correct.",
+    expected="The real guardrail rejects the first text with the code missing_section. The retry is accepted, so "
+             "the final text is the model's (from_model=1, first_try=no) and it is correct.",
+    situation=("outbound", True, True),
+    model_texts=(
+        "You may choose a refund or a replacement flight, as you prefer {6(a)(2)}. "
+        "No compensation is owed when you were told long enough before the flight {6(c)}.",
+        "You may choose a refund or a replacement flight, as you prefer {6(a)(2)}. "
+        "You are entitled to the compensation set in the first schedule of the law {6(a)(3)}. "
+        "No compensation is owed when you were told long enough before the flight {6(c)}.",
+    ),
+    expected_from_model=True,
+    expected_first_code="missing_section",
+)
+
+SCENARIOS: tuple = (A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E11)
 
 
 def scenario_by_name(name: str):

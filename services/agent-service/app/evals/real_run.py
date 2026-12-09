@@ -23,7 +23,8 @@ Safety locks:
   3. the model id comes from the settings (BEDROCK_MODEL_ID), never from this file. LLM_MODE must be bedrock.
 
 Privacy: the report and Langfuse hold scenario names, counts and fixed codes only. Never a prompt, a model text, a
-key or an account number. A failure prints the class name only.
+key or an account number. The one exception is the opt-in --show-text (18.8d): it prints the final model text of a
+wrong Q2 run in the terminal, and nowhere else. A failure prints the class name only.
 
 Exit codes: 0 done (also when stopped by the cap), 1 a hard threshold failed in a run, 2 nothing was called (wrong
 command line, settings, no yes), 3 the scores could not be sent to Langfuse.
@@ -68,6 +69,7 @@ LEFT_OUT = {
     "A12": "its point is a scripted timeout: a real call is not made to time out",
     "E9": "its point is a scripted first text that the guardrail rejects: a real model writes its own text",
     "E10": "its point is two scripted texts that the guardrail rejects: a real model writes its own texts",
+    "E11": "its point is a scripted first text that leaves out a section: a real model writes its own texts",
 }
 
 # ---- THE PRICE: NOT CONFIRMED. -------------------------------------------------------------------------------------
@@ -98,6 +100,7 @@ class Options:
     runs: int
     max_calls: int
     langfuse: bool
+    show_text: bool = False
 
 
 def _whole_number(text: str, low: int, high: int) -> int:
@@ -111,15 +114,17 @@ def parse_args(argv: list[str]) -> Options:
     if "--real" not in argv:
         raise UsageError
     seen: set[str] = set()
-    runs, max_calls, langfuse = DEFAULT_RUNS, DEFAULT_MAX_CALLS, False
+    runs, max_calls, langfuse, show_text = DEFAULT_RUNS, DEFAULT_MAX_CALLS, False, False
     i = 0
     while i < len(argv):
         flag = argv[i]
-        if flag in seen or flag not in ("--real", "--langfuse", "--runs", "--max-calls"):
+        if flag in seen or flag not in ("--real", "--langfuse", "--show-text", "--runs", "--max-calls"):
             raise UsageError
         seen.add(flag)
         if flag == "--langfuse":
             langfuse = True
+        elif flag == "--show-text":
+            show_text = True
         elif flag in ("--runs", "--max-calls"):
             i += 1
             if i >= len(argv):
@@ -129,7 +134,7 @@ def parse_args(argv: list[str]) -> Options:
             else:
                 max_calls = _whole_number(argv[i], 1, MAX_MAX_CALLS)
         i += 1
-    return Options(runs, max_calls, langfuse)
+    return Options(runs, max_calls, langfuse, show_text)
 
 
 # ------------------------------------------------------------------------------------------------ the cap
@@ -354,6 +359,16 @@ def q2_text(s: Q2Summary) -> str:
             f"final_correct_rate={_number(s.final_correct_rate)} model_used_rate={_number(s.model_used_rate)}")
 
 
+def print_wrong_texts(finished: Finished) -> None:
+    """--show-text: the final model text of every Q2 run whose final_correct is 0, to the terminal only (print: never
+    a log, a file or Langfuse). The scenarios are synthetic: there is no personal data in a text."""
+    for o in finished.outcomes:
+        text = None if o.explanation is None else o.explanation.model_text
+        if text is not None and o.result.scores.get("final_correct") == 0:
+            print(f"TEXT: {o.result.name} run {o.run} (final_correct=0):")
+            print(text)
+
+
 def print_report(names: tuple[str, ...], finished: Finished, counter: CountingLlm, runs: int) -> None:
     print("Real-model results. They are REPORTED: a real model has no script, so there is no PASS or FAIL here.")
     for name in names:
@@ -471,6 +486,8 @@ def main_real(argv: list[str], *, llm_factory=None, ask=None, is_terminal=None, 
     counter = CountingLlm(llm, options.max_calls)
     finished = run_scenarios(names, options.runs, counter)
     print_report(names, finished, counter, options.runs)
+    if options.show_text:
+        print_wrong_texts(finished)
     code = 1 if any(o.result.failures for o in finished.outcomes) else 0
     if client is not None and not send_to_langfuse(client, finished) and code == 0:
         code = 3

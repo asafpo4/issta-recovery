@@ -279,7 +279,7 @@ def test_the_handler_passes_the_retriever_and_the_budget_to_the_graph(settings, 
 
 # ------------------------------------------------------------------ the explanation never stops the offers
 def test_a_guardrail_that_crashes_gives_templates_and_every_case_still_gets_its_offers(settings, monkeypatch, caplog):
-    def crash(text, passages):
+    def crash(text, passages, situation=None):
         raise RuntimeError(SECRET_PASSAGE)
 
     monkeypatch.setattr(job_graph, "check_explanation", crash)

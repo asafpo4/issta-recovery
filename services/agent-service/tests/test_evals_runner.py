@@ -16,7 +16,7 @@ def results():
 
 # ---------------------------------------------------------------- all of them pass
 def test_all_scenarios_pass_their_hard_thresholds(results):
-    assert [r.name for r in results] == ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10", "A11", "A12", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10"]
+    assert [r.name for r in results] == ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10", "A11", "A12", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11"]
     assert [(r.name, r.failures) for r in results if r.failures] == []
 
 
@@ -24,9 +24,9 @@ def test_main_exits_0_and_prints_one_row_per_scenario(capsys):
     assert main([]) == 0
     out = capsys.readouterr().out
     rows = [line for line in out.splitlines() if line.split() and line.split()[0] in {s.name for s in SCENARIOS}]
-    assert [line.split()[0] for line in rows] == ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10", "A11", "A12", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10"]
+    assert [line.split()[0] for line in rows] == ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10", "A11", "A12", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11"]
     assert all(" PASS " in line for line in rows)
-    assert out.splitlines()[-1].startswith("22 scenarios: 22 passed, 0 failed")
+    assert out.splitlines()[-1].startswith("23 scenarios: 23 passed, 0 failed")
 
 
 def test_the_printed_table_has_a_header_the_question_and_the_scores(capsys):
@@ -82,21 +82,22 @@ def test_e1_and_e8_run_the_scripted_text_through_the_real_guardrail_and_the_q2_s
 # ---------------------------------------------------------------- a scenario made to fail
 def test_a_bad_text_that_the_guardrail_accepts_fails_final_correct_and_exits_1(monkeypatch, capsys):
     e1 = scenario_by_name("E1")
-    # Cites only 6(c) though compensation is owed: the guardrail accepts it, the Q2 score does not.
+    # Cites every required section but denies the compensation: the guardrail accepts it, the Q2 score does not.
+    # (Before 18.8d the text cited only 6(c): the guardrail now rejects that one, see test_required_sections.py.)
     bad = dataclasses.replace(
         e1,
         model_texts=(
             "You may choose a refund or a replacement flight, as you prefer {6(a)(2)}. "
-            "Compensation can be removed when you were told long enough before the flight {6(c)}.",
+            "You are not entitled to compensation, whatever the notice was {6(a)(3)}.",
         ),
     )
     result = run_scenario(bad)
-    assert result.failures and "final_correct=0" in result.failures[0] and "missing_section:6(a)(3)" in result.failures[0]
+    assert result.failures and "final_correct=0" in result.failures[0] and "forbidden_phrase:you are not entitled" in result.failures[0]
 
     monkeypatch.setattr(runner, "SCENARIOS", (bad,))
     assert main([]) == 1
     out = capsys.readouterr().out
-    assert "FAIL" in out and "final_correct=0" in out and "missing_section:6(a)(3)" in out
+    assert "FAIL" in out and "final_correct=0" in out and "forbidden_phrase:you are not entitled" in out
     assert out.splitlines()[-1].startswith("1 scenarios: 0 passed, 1 failed")
 
 

@@ -551,7 +551,7 @@ def build_graph(deps: JobGraphDeps):
             if draft is None:
                 pending.append(situation)  # not asked (call cap, time budget or a stopped model)
                 continue
-            result = check_explanation(draft.text, state["passages"][situation])
+            result = check_explanation(draft.text, state["passages"][situation], situation)
             if result.ok:
                 texts[situation] = result.text
                 accepted += 1

@@ -82,11 +82,11 @@ def test_the_flag_runs_the_scenarios_sends_them_and_prints_one_summary_line(with
     assert main(["--langfuse"]) == 0
     out = capsys.readouterr().out
     assert asked == ["offline"]
-    # 22 scenarios = 22 traces. 12 Q1 x 9 scores + 10 Q2 x 4 scores = 108 + 40 = 148 (a Q1 sends up to 9, a Q2 sends 4;
+    # 23 scenarios = 23 traces. 12 Q1 x 9 scores + 11 Q2 x 4 scores = 108 + 44 = 152 (a Q1 sends up to 9, a Q2 sends 4;
     # none of the 9 is None in these scenarios).
-    assert len(roots(client)) == 22 and len(client.recorded) == 148
+    assert len(roots(client)) == 23 and len(client.recorded) == 152
     summary = [line for line in out.splitlines() if line.startswith("langfuse:")]
-    assert summary == ["langfuse: sent 22 traces and 148 scores, environment eval-offline, mode offline."]
+    assert summary == ["langfuse: sent 23 traces and 152 scores, environment eval-offline, mode offline."]
     assert out.splitlines()[0].startswith("Scenario")  # the table is printed as before
 
 
@@ -105,7 +105,7 @@ def test_a_failed_scenario_still_exits_1_with_the_flag(with_langfuse_settings, m
     e1 = scenario_by_name("E1")
     bad = dataclasses.replace(e1, model_texts=(
         "You may choose a refund or a replacement flight, as you prefer {6(a)(2)}. "
-        "Compensation can be removed when you were told long enough before the flight {6(c)}.",
+        "You are not entitled to compensation, whatever the notice was {6(a)(3)}.",
     ))
     monkeypatch.setattr(runner, "SCENARIOS", (bad,))
     assert main(["--langfuse"]) == 1
@@ -134,7 +134,7 @@ def test_a_send_that_fails_exits_3_with_the_class_name_only(with_langfuse_settin
     monkeypatch.setattr(client, "start_as_current_observation", broken)
     assert main(["--langfuse"]) == 3
     out = capsys.readouterr().out
-    assert "langfuse: could not send 22 of 22 traces (OSError)" in out and "SECRET-DETAIL" not in out
+    assert "langfuse: could not send 23 of 23 traces (OSError)" in out and "SECRET-DETAIL" not in out
 
 
 def test_an_unknown_option_is_still_refused_and_the_usage_names_the_flag(capsys):

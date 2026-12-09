@@ -355,7 +355,7 @@ def test_a_bad_option_gives_exit_2_one_usage_line_and_no_run(argv, capsys):
 # ------------------------------------------------------------------------------------------------ the other modes
 def test_the_offline_run_is_unchanged(capsys):
     assert runner.main([]) == 0
-    assert capsys.readouterr().out.splitlines()[-1].startswith("22 scenarios: 22 passed, 0 failed")
+    assert capsys.readouterr().out.splitlines()[-1].startswith("23 scenarios: 23 passed, 0 failed")
 
 
 def test_real_is_still_routed_to_the_real_mode_and_random_is_not(monkeypatch, capsys):

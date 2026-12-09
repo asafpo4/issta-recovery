@@ -14,7 +14,7 @@ import logging
 import re
 from dataclasses import dataclass
 
-from app.law import Passage, Situation
+from app.law import Passage, Situation, required_passage_numbers
 from app.llm import LlmClient, LlmError
 
 logger = logging.getLogger(__name__)
@@ -38,6 +38,7 @@ RETRY_HINTS = {
     "commitment_word": "it promised something; do not guarantee or promise anything",
     "meta_text": "it talked about the task or the data; write only the explanation for the traveler",
     "markup": "it had markup or a line break; write one plain paragraph",
+    "missing_section": "it did not cite every passage listed under REQUIRED CITATIONS; cite each one of them",
 }
 GENERIC_HINT = "it broke one of the rules"
 
@@ -59,6 +60,11 @@ RULES (never break them)
 4. Never write a digit or a number word (not even "two" or "half"), a date, a day, a time, an amount of money, a percentage, a link, an email address or a name. Do not say how much of the ticket is refunded: the facts block has the amounts.
 5. Never promise anything: do not use words such as "guarantee", "promise", "certainly" or "definitely".
 6. The labels decide which rights to explain. "leg: outbound" means the cancelled flight is the outbound flight of the trip, "leg: return" means it is the return flight. "replacement_flights_offered: no" means no replacement flight is offered: explain the refund and do not talk about choosing a flight. "compensation_owed: yes" means the facts block lists a compensation sum for at least one option (an option marked "none owed" has none): say that the traveler is entitled to compensation wherever a sum is listed above, do not weaken that to "may be", and cite the passage that grants the compensation, not the passage about when no compensation is owed. If you also explain when no compensation is owed, do it in a separate sentence with that passage's marker. "compensation_owed: no" means it lists none: then explain in general terms why compensation may not be owed, and do not claim a specific reason that the labels do not give.
+
+"""
+
+REQUIRED_SECTION = """REQUIRED CITATIONS
+For this situation your paragraph must cite each of these passages once: {markers}. Put each marker after the sentence that passage supports. Cite no other passage.
 
 """
 
@@ -104,7 +110,9 @@ def build_explain_prompt(situation: Situation, passages: list[Passage], rejected
         "passages:",
         *(_passage_line(number, passage) for number, passage in enumerate(passages, start=1)),
     ]
-    return PROMPT_RULES + retry + PROMPT_DATA_INTRO + "\n".join(data) + PROMPT_AFTER_DATA
+    numbers = required_passage_numbers(situation, passages)
+    required = REQUIRED_SECTION.format(markers=", ".join(f"[P{n}]" for n in numbers)) if numbers else ""
+    return PROMPT_RULES + required + retry + PROMPT_DATA_INTRO + "\n".join(data) + PROMPT_AFTER_DATA
 
 
 def explain_once(llm: LlmClient, situation: Situation, passages: list[Passage],

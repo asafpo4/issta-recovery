@@ -5,7 +5,8 @@ text when the guardrail accepted it, else the fixed template of app/law.py.
 
 Why this exists: the guardrail (explain_guardrail.py) checks the SHAPE of a model text (no digits, no amounts, at
 least one citation...). It does not check that the text is right for the situation. A text that cites only 6(c)
-while compensation is owed passes the guardrail today. These checks look at the meaning, with two plain tables:
+while compensation is owed passed it before 18.8d; now the guardrail also demands the sections of
+law.required_sections() (code missing_section). These checks look at the meaning, with two plain tables:
 
   REQUIRED_SECTIONS[situation]   the sections the text must cite
   FORBIDDEN_PHRASES[situation]   phrases that are wrong for that situation
@@ -19,7 +20,7 @@ import itertools
 import re
 from dataclasses import dataclass
 
-from app.law import SECTIONS, Passage, Situation, template_text
+from app.law import SECTIONS, Passage, Situation, required_sections, template_text
 
 # The code adds this heading to a model text and the templates start with it (job_graph.py HEADING): it is not
 # part of what the model wrote, so the checks do not look at it.
@@ -58,14 +59,6 @@ WRONG_ON_RETURN = ("full refund", "refund of your ticket", "refund of the whole"
 WRONG_ON_OUTBOUND = ("half of the ticket", "half the ticket", "half of your ticket", "reduced refund", "only a reduced part")
 
 
-def _required(situation: Situation) -> tuple[str, ...]:
-    sections = ["6(a)(2)"]  # the choice between a refund and a replacement flight: every template cites it
-    sections.append("6(a)(3)" if situation.compensation_owed else "6(c)")  # who is owed, or why nobody is
-    if situation.leg == "return":
-        sections.append("3(b)(2)")  # the refund of the return flight is reduced
-    return tuple(sections)
-
-
 def _forbidden(situation: Situation) -> tuple[str, ...]:
     phrases = list(WRONG_ALWAYS)
     if not situation.has_alternatives:
@@ -76,7 +69,7 @@ def _forbidden(situation: Situation) -> tuple[str, ...]:
 
 
 # The two tables: one row per situation, filled from the rules above so that each row can be read and checked.
-REQUIRED_SECTIONS: dict[Situation, tuple[str, ...]] = {s: _required(s) for s in SITUATIONS}
+REQUIRED_SECTIONS: dict[Situation, tuple[str, ...]] = {s: required_sections(s) for s in SITUATIONS}
 FORBIDDEN_PHRASES: dict[Situation, tuple[str, ...]] = {s: _forbidden(s) for s in SITUATIONS}
 
 

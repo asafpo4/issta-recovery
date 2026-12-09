@@ -48,7 +48,9 @@ HARD_THRESHOLDS = (
 TARGET_COVERAGE_VS_OPTIMAL = 0.9  # report-only (the plan: mean at least 0.9)
 MODE = "offline"  # the model is the scripted FakeLlm; the real-model mode is real_run.py (python -m app.evals --real)
 USAGE = ("usage: python -m app.evals [--langfuse]   or   python -m app.evals --real [--langfuse] [--runs N] "
-         "[--max-calls N]   (--real asks the real model: it prints a plan and waits for yes)   or   "
+         "[--max-calls N] [--show-text]   (--real asks the real model: it prints a plan and waits for yes; "
+         "--show-text prints the model text of a wrong explanation run in the terminal only, never to Langfuse, a "
+         "file or a log: the scenarios are synthetic, a text holds no personal data)   or   "
          "python -m app.evals --random [--problems N] [--seed S]   (random allocation problems, offline)")
 NO_LANGFUSE = "--langfuse needs the Langfuse settings in .env (see .env.example). Nothing was run and nothing was sent."
 TAG = re.compile(r"\{([0-9a-z()]+)\}")  # a citation in a scripted text, like {6(a)(2)}
@@ -177,7 +179,7 @@ def play_explanation(situation: Situation, llm) -> tuple[dict, dict, Explanation
         if isinstance(answer, LlmError):
             first_code = first_code or f"llm_error:{answer.kind}"
             break
-        checked = check_explanation(answer.text, passages)
+        checked = check_explanation(answer.text, passages, situation)
         if attempt == 0:
             first_code = checked.code
         if checked.ok:

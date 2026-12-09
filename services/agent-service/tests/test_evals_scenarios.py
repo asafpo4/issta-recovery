@@ -21,9 +21,9 @@ EXPLANATION = [s for s in SCENARIOS if isinstance(s, ExplanationScenario)]
 
 
 def test_the_scenarios_are_there_in_the_order_of_the_plan_and_the_five_minimum_are_among_them():
-    # A1 to A12 and E1 to E8 are the table of the plan; E9 and E10 are the two added ones (a rejected first answer).
-    assert [s.name for s in SCENARIOS] == ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10", "A11", "A12", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10"]
-    assert len(ALLOCATION) == 12 and len(EXPLANATION) == 10
+    # A1 to A12 and E1 to E8 are the table of the plan; E9, E10 and E11 are the three added ones (a rejected first answer).
+    assert [s.name for s in SCENARIOS] == ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10", "A11", "A12", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11"]
+    assert len(ALLOCATION) == 12 and len(EXPLANATION) == 11
     assert {"A2", "A3", "A9", "E1", "E8"} <= {s.name for s in SCENARIOS}  # the five minimum
 
 
