@@ -48,7 +48,8 @@ HARD_THRESHOLDS = (
 TARGET_COVERAGE_VS_OPTIMAL = 0.9  # report-only (the plan: mean at least 0.9)
 MODE = "offline"  # the model is the scripted FakeLlm; the real-model mode is real_run.py (python -m app.evals --real)
 USAGE = ("usage: python -m app.evals [--langfuse]   or   python -m app.evals --real [--langfuse] [--runs N] "
-         "[--max-calls N]   (--real asks the real model: it prints a plan and waits for yes)")
+         "[--max-calls N]   (--real asks the real model: it prints a plan and waits for yes)   or   "
+         "python -m app.evals --random [--problems N] [--seed S]   (random allocation problems, offline)")
 NO_LANGFUSE = "--langfuse needs the Langfuse settings in .env (see .env.example). Nothing was run and nothing was sent."
 TAG = re.compile(r"\{([0-9a-z()]+)\}")  # a citation in a scripted text, like {6(a)(2)}
 
@@ -313,6 +314,10 @@ def main(argv: list[str] | None = None) -> int:
         from app.evals import real_run  # only here: the offline run never loads the real mode
 
         return real_run.main_real(argv)
+    if "--random" in argv:
+        from app.evals import random_problems  # only here: the offline run never loads the random problems
+
+        return random_problems.main_random(argv)
     if argv not in ([], ["--langfuse"]):
         print(USAGE, file=sys.stderr)
         return 2
