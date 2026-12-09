@@ -95,7 +95,10 @@ def test_without_an_explanation_the_column_is_null_and_the_notification_is_as_be
 
     assert stored_explanation(db, case_id) is None
     token = db.execute("SELECT token FROM case_ WHERE id = %s", (case_id,)).fetchone()[0]
-    assert notification_body(db, case_id) == notification_text([ALTERNATIVE], REFUND, f"{BASE}/offers/{token}")
+    assert notification_body(db, case_id) == (
+        notification_text([ALTERNATIVE], REFUND, f"{BASE}/offers/{token}")
+        + f"\nעברית (Hebrew): {BASE}/offers/{token}?lang=he"
+    )
 
 
 def test_a_refund_only_case_stores_the_explanation_too(db):

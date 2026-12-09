@@ -338,7 +338,7 @@ def test_the_notification_says_delayed_and_gives_the_rights(api, db, world):
         ]
         + RIGHTS
         + ["You can also keep your flight: do nothing and you fly at the new time. In that case there is no refund."]
-        + ["", f"Choose here: {BASE}/offers/{token}"]
+        + ["", f"Choose here: {BASE}/offers/{token}", f"עברית (Hebrew): {BASE}/offers/{token}?lang=he"]
     )
     assert "cancel" not in body.lower()
 
