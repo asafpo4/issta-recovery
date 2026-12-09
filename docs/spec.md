@@ -50,7 +50,7 @@ flowchart LR
 
 | Service | Responsibility and owned data |
 |---|---|
-| `trips-service` | Traveler page, email (SES). Merges feed rows; keeps flights with bookings. Owns bookings, segments, hotel stays, disruptions, cases, offers, notifications |
+| `trips-service` | Traveler page (English or Hebrew; Hebrew rights text is fixed, not model text), email (SES). Merges feed rows; keeps flights with bookings. Owns bookings, segments, hotel stays, disruptions, cases, offers, notifications |
 | `suppliers-sim` | Israir seat blocks, hotels (owns holds and reservations); the airline that sends schedule changes; blocks flights the feed reports |
 | `agent-service` | LangGraph agent, legal rules engine, saga executor. No business data |
 | `flight-watcher` | Lambda, every 15 min: queries data.gov.il (`CHOPER` = `6H`), drops domestic rows (`CHLOCCT` = `ISRAEL`), posts the rest |

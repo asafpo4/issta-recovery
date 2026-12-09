@@ -31,6 +31,7 @@ from app.messages import (
     confirmation_text_refund,
     failed_choice_text,
     failed_delay_choice_text,
+    with_hebrew_link,
 )
 
 log = logging.getLogger(__name__)
@@ -209,6 +210,7 @@ def _fail(conn: psycopg.Connection, case_id: int, now: datetime) -> bool:
             body = failed_delay_choice_text(flight_number, direction, airport_code, new_time, link, hotel)
         else:
             body = failed_choice_text(*((amount, compensation) if link else (None, None)), link, hotel)
+        body = with_hebrew_link(body, link)
         conn.execute("INSERT INTO notification (case_id, channel, body) VALUES (%s, 'email', %s)", (case_id, body))
     return True
 

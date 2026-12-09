@@ -14,7 +14,7 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 from app.feed import CANCELLED, DELAY_5H
-from app.messages import notification_text
+from app.messages import notification_text, with_hebrew_link
 
 MAX_EXPLANATION_CHARS = 1500
 # How long a refund stays selectable when no alternative is held (a cancellation). For a delay it is until the
@@ -242,7 +242,7 @@ def _store(
     link = f"{base_url.rstrip('/')}/offers/{token}" if token else None
     conn.execute(
         "INSERT INTO notification (case_id, channel, body) VALUES (%s, 'email', %s)",
-        (case_id, notification_text(alternatives, refund, link, explanation, delayed, own_flight, own_delay)),
+        (case_id, with_hebrew_link(notification_text(alternatives, refund, link, explanation, delayed, own_flight, own_delay), link)),
     )
     return StoreResult(status="stored", case_status=new_status)
 

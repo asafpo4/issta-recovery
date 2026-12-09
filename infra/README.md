@@ -1375,6 +1375,46 @@ LLM_MODE=bedrock uv run python -m app.evals --real --langfuse --runs 4 --show-te
 
 ---
 
+## Block 27: see the traveler pages and the Hebrew mode (own, PR 19)
+
+**Purpose:** look at every traveler page in English and in Hebrew, and check the offer link, the language switch, the confirm page and the calendar file. **Creates:** nothing on AWS. **Cost:** $0. **Needs:** the repo on the laptop, `uv`, a browser. Parts 27.1 and 27.2 need no server. Part 27.3 needs a live cancellation (block 21 or the demo). *(own)*
+
+### 27.1 Render the pages locally (no database, no model)
+
+Run this on the **Laptop**, from the repo root:
+
+```bash
+cd ~/issta-project
+uv run --project services/trips-service python scripts/preview_ui.py
+```
+
+**Expected:** one line per file, each path under `preview/ui/`. Every page comes twice: the name ends in `-en.html` (English) or `-he.html` (Hebrew), for example `offers-two-alternatives-en.html` and `offers-two-alternatives-he.html`. Exit code 0. Fail: a traceback. The folder `preview/` is local only and is never committed.
+
+### 27.2 Look at the pages in a browser
+
+Open a file from `preview/ui/` in the browser (double-click it, or drag it into an open window).
+
+- **English page** (`-en.html`): text from left to right. The language link says "עברית".
+- **Hebrew page** (`-he.html`): text from right to left, the same layout. The language link says "English".
+- **Phone width**: make the window narrow, or use the browser's device mode. **Expected:** no sideways scroll, and a margin on each side of the text.
+- **Dark mode**: set the device to dark. **Expected:** dark background, the page is still readable.
+- **Progress strip**: the offer pages show Offer, Review, Confirmed, with the first step marked. The confirm page marks Review.
+- **Links**: the links in these files are relative, so they lead nowhere. That is expected.
+
+### 27.3 Check the live system
+
+These steps need one offer email on your verified address. Start a cancellation as in block 21 or on the demo page first.
+
+1. **Open the offer link** from the email. **Expected:** the English offer page, with the progress strip and one card per alternative (and the refund card). Each held card shows "Held until" with the Israel time, and a short time left. When two or more are held, the first held card has the tag "Suggested by our system".
+2. **Open the Hebrew mode**: add `?lang=he` to the end of the offer link. **Expected:** the same page in Hebrew, from right to left, with the same cards.
+3. **Use the language switch**: the link at the top of the page. **Expected:** the same page in the other language. The email has a second link line that starts with "עברית (Hebrew):": opening it gives the Hebrew page.
+4. **Press a choice button** (any card). **Expected:** the confirm page, "Review your choice", with the chosen card and one Confirm button. Nothing is saved yet: the choice is only read. Reloading this page is safe.
+5. **Press Confirm only if you want to make the choice.** It cannot be undone. **Expected:** the confirmed page, with "Add to calendar" and the progress strip at Confirmed.
+6. **Download the calendar file** with "Add to calendar". **Expected:** a file that ends in `.ics`, one event at the time of the chosen flight. Open it in a text editor: there is no name and no email in it.
+7. **Demo page in Hebrew**: the demo page of the server (the same address as in the demo steps above), with `/demo?lang=he` after it. **Expected:** the demo page in Hebrew, with the same design. The notifications in its list stay English.
+
+**Fail:** a page with no style (plain text), a Hebrew page that reads from left to right, a link that drops the language, or a name or an email in the calendar file. Write the step number and what you saw.
+
 ## Results (PR 11)
 
 Fill in "pass" or "fail" and a short note. No addresses, IDs or keys.

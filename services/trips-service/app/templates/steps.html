@@ -1,0 +1,12 @@
+{# The progress strip. current = 1 (Offer), 2 (Review) or 3 (Confirmed). Steps before it are done. #}
+{# Imported "with context" so the macro can call t() for the page's language. #}
+{% macro steps(current) %}
+<ol class="steps" aria-label="{{ t("steps.aria") }}">
+  {% for key in ["step.offer", "step.review", "step.confirmed"] %}
+  <li class="step{% if loop.index < current %} is-done{% elif loop.index == current %} is-current{% endif %}"{% if loop.index == current %} aria-current="step"{% endif %}>
+    <span class="step-dot" aria-hidden="true"></span>
+    <span class="step-name">{{ t(key) }}</span>
+  </li>
+  {% endfor %}
+</ol>
+{% endmacro %}

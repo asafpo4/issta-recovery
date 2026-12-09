@@ -16,6 +16,25 @@ if TYPE_CHECKING:  # offers.py imports this file, so the models are only needed 
 ISRAEL = ZoneInfo("Asia/Jerusalem")
 CONTACT = "Please contact an Issta representative."
 
+# Slice 4 (Task 7): an email with the offer link also gets the same link for the Hebrew page, on the line after the
+# English link. Added by trips-service around the text, never by agent-service or the model.
+HEBREW_LINK_LABEL = "עברית (Hebrew): "
+
+
+def with_hebrew_link(text: str, link: str | None) -> str:
+    """The text with one Hebrew line right after the line that has the English link.
+
+    No link, or a link that is not in the text (an email without an offer page), gives the text back unchanged.
+    The line is a copy of the link with ?lang=he: same token, same base URL."""
+    if not link:
+        return text
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        if link in line:
+            lines.insert(index + 1, f"{HEBREW_LINK_LABEL}{link}?lang=he")
+            return "\n".join(lines)
+    return text
+
 
 def format_time(value: datetime) -> str:
     return value.astimezone(ISRAEL).strftime("%Y-%m-%d %H:%M")

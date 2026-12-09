@@ -1,18 +1,20 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang }}" dir="{{ text_dir }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
 <title>{% block title %}Issta Trip Rescue{% endblock %}</title>
 <style>
-  body { font-family: sans-serif; max-width: 36rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
-  .offer { border: 1px solid #ccc; border-radius: 6px; padding: 0.75rem 1rem; margin: 1rem 0; }
-  .muted { color: #666; }
-  {% block style %}{% endblock %}
+{# ui_css is our own file (pages.py reads it once). |safe: autoescape would turn the > and quotes of the CSS into entities. #}
+{{ ui_css|safe }}
+{% block style %}{% endblock %}
 </style>
 </head>
 <body>
+{# The language switch: a plain link, on the traveler pages only (they have a token). The demo pages have none. #}
+{% if switch_href %}<p class="switch"><a href="{{ switch_href }}">{{ t("switch") }}</a></p>{% endif %}
 {% block body %}{% endblock %}
 </body>
 </html>

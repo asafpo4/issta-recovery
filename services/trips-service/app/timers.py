@@ -21,7 +21,7 @@ import psycopg
 
 from app.choice import CASE_FACTS, finish_choice
 from app.feed import DELAY_5H
-from app.messages import delay_no_answer_text, expired_delay_text, expired_text, notification_text
+from app.messages import delay_no_answer_text, expired_delay_text, expired_text, notification_text, with_hebrew_link
 from app.suppliers import ExpireError, expire_holds
 
 log = logging.getLogger(__name__)
@@ -92,7 +92,7 @@ def _expire_one(conn: psycopg.Connection, case_id: int, now: datetime, base_url:
             body = expired_delay_text(flight_number, direction, airport_code, new_time, link, hotel)
         else:
             body = expired_text(amount, compensation, link, hotel)
-        _add_email(conn, case_id, body)
+        _add_email(conn, case_id, with_hebrew_link(body, link))
 
 
 def _due(conn: psycopg.Connection, query: str, moment: datetime) -> list:
