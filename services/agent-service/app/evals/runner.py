@@ -21,8 +21,10 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
-from app.allocation import AllocationProblem, AllocationCase, FlightSeats
+from app.allocation import AllocationCase, AllocationProblem, FlightSeats
 from app.allocation_choice import choose_allocation
+from app.config import load_settings
+from app.evals.langfuse_scores import environment_of, make_client, send_results
 from app.evals.scenarios import (
     FLIGHT_KEYS,
     SCENARIOS,
@@ -44,7 +46,9 @@ HARD_THRESHOLDS = (
     "valid", "first_before_second", "stable", "priority_inversions_unexcused", "final_correct", "template_correct"
 )
 TARGET_COVERAGE_VS_OPTIMAL = 0.9  # report-only (the plan: mean at least 0.9)
-USAGE = "usage: python -m app.evals   (no options yet: the real-model flag comes in step 18.8)"
+MODE = "offline"  # the model is the scripted FakeLlm; the real-model mode comes in step 18.8
+USAGE = "usage: python -m app.evals [--langfuse]   (the real-model flag comes in step 18.8)"
+NO_LANGFUSE = "--langfuse needs the Langfuse settings in .env (see .env.example). Nothing was run and nothing was sent."
 TAG = re.compile(r"\{([0-9a-z()]+)\}")  # a citation in a scripted text, like {6(a)(2)}
 
 
@@ -235,12 +239,62 @@ def print_report(results: list[ScenarioResult]) -> None:
           f"Hard thresholds: {', '.join(HARD_THRESHOLDS)}.")
 
 
+def open_langfuse():
+    """The Langfuse client for --langfuse, or None after ONE line on stderr. The line names no key and no value:
+    only that the settings are missing, or the class name of the error."""
+    try:
+        settings = load_settings()
+    except (SystemExit, Exception):  # load_settings exits with a text that lists the setting names: not shown
+        print(NO_LANGFUSE, file=sys.stderr)
+        return None
+    if not settings.langfuse_enabled:
+        print(NO_LANGFUSE, file=sys.stderr)
+        return None
+    try:
+        return make_client(settings, MODE)
+    except Exception as exc:
+        print(f"--langfuse: the Langfuse client could not be built ({type(exc).__name__}). Nothing was sent.",
+              file=sys.stderr)
+        return None
+
+
+def send_to_langfuse(client, results: list[ScenarioResult]) -> bool:
+    """Sends the results and prints one line. True when everything was sent. Always shuts the client down."""
+    try:
+        summary = send_results(client, results, MODE)
+        client.flush()
+    except Exception as exc:
+        print(f"langfuse: could not send ({type(exc).__name__}).")
+        return False
+    finally:
+        try:
+            client.shutdown()
+        except Exception:
+            pass
+    if summary.errors:
+        names = ", ".join(sorted(set(summary.errors)))
+        print(f"langfuse: could not send {len(summary.errors)} of {summary.attempted} traces ({names}).")
+        return False
+    print(f"langfuse: sent {summary.traces} traces and {summary.scores} scores, "
+          f"environment {environment_of(MODE)}, mode {MODE}.")
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
-    """0 when every scenario passes its hard thresholds, 1 when one does not, 2 for a wrong command line."""
+    """0 when every scenario passes its hard thresholds, 1 when one does not, 2 for a wrong command line or missing
+    Langfuse settings (nothing runs then), 3 when the scenarios pass but the scores could not be sent."""
     argv = sys.argv[1:] if argv is None else argv
-    if argv:
+    if argv not in ([], ["--langfuse"]):
         print(USAGE, file=sys.stderr)
         return 2
+    client = None
+    if argv:
+        client = open_langfuse()
+        if client is None:
+            return 2
     results = run_all()
     print_report(results)
-    return 0 if all(r.passed for r in results) else 1
+    code = 0 if all(r.passed for r in results) else 1
+    if client is not None and not send_to_langfuse(client, results) and code == 0:
+        code = 3
+    return code
