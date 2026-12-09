@@ -244,6 +244,37 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 - The offer links are plain `http` (no HTTPS in the demo).
 - The price of the real model is not confirmed: the cap on calls, not the price, is the lock.
 
+**PR 19: what was built** (traveler pages, Hebrew, calendar)
+
+| Part | What it is |
+|---|---|
+| Shared design | One stylesheet, `app/templates/ui.css`, put inline in every page. System fonts, dark mode from the device setting, phone width first |
+| Progress and confirm | A strip of three steps: Offer, Review, Confirmed. `GET /offers/{token}/confirm?offer=ID` shows the chosen offer before the choice. It only reads, and refuses in the same cases as the choice |
+| Hebrew | `?lang=he`; English is the default. Every link and form keeps the language. All page texts are in one table, `app/texts.py`, in English and Hebrew |
+| Rights in Hebrew | A fixed text in `texts.py`: a translation of the template, with the same law sections, chosen by the situation. The English page keeps the stored explanation |
+| Emails | Stay English. An email with an offer link gets one more line: the same link with `?lang=he` (`app/messages.py`) |
+| Labels | A flight that arrives in Israel says "Arrives in Israel", not "Departs" |
+| Calendar | `GET /offers/{token}/calendar.ics`: the chosen flight as one event. The token protects it. No name or email in the file; the UID is a hash of the case id (`app/ical.py`) |
+| Hold time and suggestion | The time left of a hold is a static text, computed at page load. When two or more alternatives are held, the first held one gets the tag "Suggested by our system" |
+| Demo page | The same design and a Hebrew mode (`/demo?lang=he`). The stored notifications stay English |
+| Preview | `scripts/preview_ui.py` renders every page from fixed sample data, with no database and no network, into `preview/ui/` (local only) |
+
+**Design decisions and why**
+- **One inline stylesheet.** The CSP allows inline style only (`style-src 'unsafe-inline'`). So no external CSS, no CDN, and no change to the headers.
+- **The language is in the query, not a cookie.** The offer link is a bearer secret, and a link should open in the language it was made for. Nothing new is stored.
+- **The Hebrew rights text is fixed.** The guardrail checks English only. A model's Hebrew could not be checked, so the Hebrew text comes from the code.
+- **"Suggested" follows the plan's order.** The allocation plan puts the first choice first, so the tag shows the plan's choice. It is not a price comparison.
+- **No name or email in the calendar file.** The link is the secret, and a calendar file is easy to forward.
+- **Hebrew law sentences are marked `review=True`.** A person checks them. The code cannot.
+
+**Honest limits**
+- The Hebrew law wording is our own translation. It is marked for review. It is not legal advice.
+- No arrival time and no price difference in our data. So the pages show one time, and the refund and the compensation.
+- The time left is a static text computed at page load. It does not count down.
+- "Suggested" follows the plan's order, not a price.
+- Emails stay English. The only Hebrew in an email is one link line.
+- Hebrew is not offered for the model's own text. The stored explanation is English only.
+
 ---
 
 ## What moved (order only, decisions unchanged)
@@ -298,6 +329,17 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 | The offer links are plain `http` | Accepted for the demo (spec: no HTTPS in demo). Long random one-case links that expire |
 | The real model costs money, and its price is not confirmed | `--real` prints a plan, needs a typed `yes` and has a hard cap on calls |
 | A failed smoke test turns the deploy red, with no rollback | Intended: the new version stays, the line says which check failed. Runbook block 25 |
+
+**PR 19 (traveler pages)**
+
+| Risk | What we do |
+|---|---|
+| The Hebrew law wording is wrong | Our own translation, marked `review=True` in `texts.py`. A person checks it. It is not legal advice |
+| The traveler expects an arrival time or a price difference | Our data has neither. The pages show one time, the refund and the compensation. Said in the limits above |
+| A Hebrew model text is shown and not checked | Not possible: the Hebrew rights text is fixed code; the model text stays English |
+| The calendar file is forwarded to someone else | The file has no name, no email and no token; the link itself is protected by its token |
+| The time left is out of date after a reload | It is a static text from the page load. A reload gives a new one. No script |
+| A page is broken on a phone, or in Hebrew | `scripts/preview_ui.py` renders every page for a check by eye (runbook block 27) |
 
 **From moving to AWS late**
 
