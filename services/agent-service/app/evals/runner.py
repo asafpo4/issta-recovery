@@ -92,8 +92,13 @@ def answer_json(answer: dict) -> str:
 
 def _facts(scenario: AllocationScenario) -> tuple[dict, dict]:
     # Every flight costs nothing here: only "no flight at all" costs (the case's no_flight_cost).
+    # (A flight listed in candidate_costs costs compensation and is not exempt: only A11 uses it.)
+    costs = {(case_id, name): Decimal(nis) for case_id, name, nis in scenario.candidate_costs}
     facts = {
-        (c.case_id, FLIGHT_KEYS[name]): CandidateFacts(exempt=True, same_day=True, shift_minutes=0)
+        (c.case_id, FLIGHT_KEYS[name]): CandidateFacts(
+            exempt=(c.case_id, name) not in costs, same_day=True, shift_minutes=0,
+            compensation=costs.get((c.case_id, name), Decimal(0)),
+        )
         for c in scenario.cases for name in c.candidates
     }
     case_facts = {
@@ -106,7 +111,8 @@ def _facts(scenario: AllocationScenario) -> tuple[dict, dict]:
 def run_allocation(scenario: AllocationScenario) -> ScenarioResult:
     problem = build_problem_of(scenario)
     facts, case_facts = _facts(scenario)
-    llm = FakeLlm([answer_json(answer) for answer in scenario.model_answers])
+    # A scripted LlmError stays as it is: FakeLlm raises it, like a call that fails.
+    llm = FakeLlm([a if isinstance(a, LlmError) else answer_json(a) for a in scenario.model_answers])
     choice = choose_allocation(problem, facts, llm, case_facts)
     scores = score_allocation(problem, choice, facts, case_facts)
 
@@ -180,6 +186,8 @@ def run_explanation(scenario: ExplanationScenario) -> ScenarioResult:
     if bool(score.from_model) != scenario.expected_from_model:
         result.failures.append(f"expected from_model {int(scenario.expected_from_model)}, got {score.from_model}"
                                f" (the guardrail said {first_code})")
+    if first_code != scenario.expected_first_code:
+        result.failures.append(f"expected first_code {scenario.expected_first_code}, got {first_code}")
     if scores["final_correct"] != 1:
         result.failures.append(f"final_correct=0: {', '.join(score.problems)}")
     if scores["template_correct"] != 1:

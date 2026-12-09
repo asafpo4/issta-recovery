@@ -182,13 +182,20 @@ def test_every_score_goes_to_the_trace_of_its_scenario_as_a_number(client):
     ]
 
 
-def test_the_five_offline_scenarios_make_five_traces_and_the_expected_scores(client):
+def test_the_offline_scenarios_make_one_trace_each_and_the_expected_scores(client):
     results = run_all()
     summary = send_results(client, results, "offline", run_id=RUN)
-    assert (summary.traces, summary.errors) == (5, [])
-    assert summary.scores == len(client.recorded) == 3 * 9 + 2 * 4
-    assert [attr(s, "langfuse.trace.metadata.scenario") for s in roots(client)] == ["A2", "A3", "A9", "E1", "E8"]
-    e1 = {c["name"]: c["value"] for c in client.recorded if c["trace_id"] == format(roots(client)[3].context.trace_id, "032x")}
+    # By hand: 22 scenarios, so 22 traces. A Q2 scenario sends 4 scores (final_correct, from_model,
+    # retrieval_complete, template_correct). A Q1 scenario sends up to 9 and none of its 9 is None in these 12
+    # scenarios (cost_vs_fallback is None only when the allocation serves another number of people than allocate()).
+    # 12 Q1 x 9 + 10 Q2 x 4 = 108 + 40 = 148.
+    assert (summary.traces, summary.errors) == (22, [])
+    assert summary.scores == len(client.recorded) == 148
+    names = [attr(s, "langfuse.trace.metadata.scenario") for s in roots(client)]
+    assert names == ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10", "A11", "A12",
+                     "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10"]
+    e1_root = roots(client)[names.index("E1")]
+    e1 = {c["name"]: c["value"] for c in client.recorded if c["trace_id"] == format(e1_root.context.trace_id, "032x")}
     assert e1 == {"final_correct": 1.0, "from_model": 1.0, "retrieval_complete": 1.0, "template_correct": 1.0}
     # no comment and no metadata on a score: only the trace, the name, the number, its type and the environment
     assert all(set(c) == {"trace_id", "name", "value", "data_type", "environment"} for c in client.recorded)

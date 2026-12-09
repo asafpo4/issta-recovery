@@ -14,19 +14,19 @@ def results():
     return run_all()
 
 
-# ---------------------------------------------------------------- the five pass
-def test_the_five_scenarios_all_pass_their_hard_thresholds(results):
-    assert [r.name for r in results] == ["A2", "A3", "A9", "E1", "E8"]
+# ---------------------------------------------------------------- all of them pass
+def test_all_scenarios_pass_their_hard_thresholds(results):
+    assert [r.name for r in results] == ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10", "A11", "A12", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10"]
     assert [(r.name, r.failures) for r in results if r.failures] == []
 
 
-def test_main_exits_0_on_the_five_and_prints_one_row_per_scenario(capsys):
+def test_main_exits_0_and_prints_one_row_per_scenario(capsys):
     assert main([]) == 0
     out = capsys.readouterr().out
     rows = [line for line in out.splitlines() if line.split() and line.split()[0] in {s.name for s in SCENARIOS}]
-    assert [line.split()[0] for line in rows] == ["A2", "A3", "A9", "E1", "E8"]
+    assert [line.split()[0] for line in rows] == ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10", "A11", "A12", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10"]
     assert all(" PASS " in line for line in rows)
-    assert out.splitlines()[-1].startswith("5 scenarios: 5 passed, 0 failed")
+    assert out.splitlines()[-1].startswith("22 scenarios: 22 passed, 0 failed")
 
 
 def test_the_printed_table_has_a_header_the_question_and_the_scores(capsys):

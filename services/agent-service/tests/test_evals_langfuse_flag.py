@@ -82,9 +82,11 @@ def test_the_flag_runs_the_scenarios_sends_them_and_prints_one_summary_line(with
     assert main(["--langfuse"]) == 0
     out = capsys.readouterr().out
     assert asked == ["offline"]
-    assert len(roots(client)) == 5 and len(client.recorded) == 35
+    # 22 scenarios = 22 traces. 12 Q1 x 9 scores + 10 Q2 x 4 scores = 108 + 40 = 148 (a Q1 sends up to 9, a Q2 sends 4;
+    # none of the 9 is None in these scenarios).
+    assert len(roots(client)) == 22 and len(client.recorded) == 148
     summary = [line for line in out.splitlines() if line.startswith("langfuse:")]
-    assert summary == ["langfuse: sent 5 traces and 35 scores, environment eval-offline, mode offline."]
+    assert summary == ["langfuse: sent 22 traces and 148 scores, environment eval-offline, mode offline."]
     assert out.splitlines()[0].startswith("Scenario")  # the table is printed as before
 
 
@@ -132,7 +134,7 @@ def test_a_send_that_fails_exits_3_with_the_class_name_only(with_langfuse_settin
     monkeypatch.setattr(client, "start_as_current_observation", broken)
     assert main(["--langfuse"]) == 3
     out = capsys.readouterr().out
-    assert "langfuse: could not send 5 of 5 traces (OSError)" in out and "SECRET-DETAIL" not in out
+    assert "langfuse: could not send 22 of 22 traces (OSError)" in out and "SECRET-DETAIL" not in out
 
 
 def test_an_unknown_option_is_still_refused_and_the_usage_names_the_flag(capsys):
