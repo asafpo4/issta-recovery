@@ -32,7 +32,7 @@ from app.evals.scenarios import (
     ExplanationScenario,
 )
 from app.evals.scoring_allocation import score_allocation
-from app.evals.scoring_explanation import score_explanation, template_correct
+from app.evals.scoring_explanation import ExplanationRun, score_explanation, template_correct
 from app.explain import explain_once
 from app.explain_guardrail import check_explanation
 from app.job_graph import MAX_PASSAGES, MAX_ROUNDS, search_query
@@ -46,8 +46,9 @@ HARD_THRESHOLDS = (
     "valid", "first_before_second", "stable", "priority_inversions_unexcused", "final_correct", "template_correct"
 )
 TARGET_COVERAGE_VS_OPTIMAL = 0.9  # report-only (the plan: mean at least 0.9)
-MODE = "offline"  # the model is the scripted FakeLlm; the real-model mode comes in step 18.8
-USAGE = "usage: python -m app.evals [--langfuse]   (the real-model flag comes in step 18.8)"
+MODE = "offline"  # the model is the scripted FakeLlm; the real-model mode is real_run.py (python -m app.evals --real)
+USAGE = ("usage: python -m app.evals [--langfuse]   or   python -m app.evals --real [--langfuse] [--runs N] "
+         "[--max-calls N]   (--real asks the real model: it prints a plan and waits for yes)")
 NO_LANGFUSE = "--langfuse needs the Langfuse settings in .env (see .env.example). Nothing was run and nothing was sent."
 TAG = re.compile(r"\{([0-9a-z()]+)\}")  # a citation in a scripted text, like {6(a)(2)}
 
@@ -108,17 +109,24 @@ def _facts(scenario: AllocationScenario) -> tuple[dict, dict]:
     return facts, case_facts
 
 
-def run_allocation(scenario: AllocationScenario) -> ScenarioResult:
+def play_allocation(scenario: AllocationScenario, llm) -> tuple[dict, dict]:
+    """Runs the real allocation of one scenario with the given model client. Returns (scores, details). No
+    expectation is checked here: the offline run does that (run_allocation), the real run only reports."""
     problem = build_problem_of(scenario)
     facts, case_facts = _facts(scenario)
-    # A scripted LlmError stays as it is: FakeLlm raises it, like a call that fails.
-    llm = FakeLlm([a if isinstance(a, LlmError) else answer_json(a) for a in scenario.model_answers])
     choice = choose_allocation(problem, facts, llm, case_facts)
     scores = score_allocation(problem, choice, facts, case_facts)
 
     names = {key: name for name, key in FLIGHT_KEYS.items()}
     options = {entry.case_id: [names[f] for f in entry.options] for entry in choice.allocation.cases}
     details = {"source": choice.source, "reason": choice.reason, "attempts": choice.attempts, "options": options}
+    return scores, details
+
+
+def run_allocation(scenario: AllocationScenario) -> ScenarioResult:
+    # A scripted LlmError stays as it is: FakeLlm raises it, like a call that fails.
+    llm = FakeLlm([a if isinstance(a, LlmError) else answer_json(a) for a in scenario.model_answers])
+    scores, details = play_allocation(scenario, llm)
     result = ScenarioResult(scenario.name, scenario.question, scores, details)
 
     expected = {
@@ -157,11 +165,10 @@ def _with_markers(text: str, passages: list) -> str:
     return TAG.sub(marker, text)
 
 
-def run_explanation(scenario: ExplanationScenario) -> ScenarioResult:
-    situation = Situation(*scenario.situation)
+def play_explanation(situation: Situation, llm) -> tuple[dict, dict, ExplanationRun]:
+    """Runs the real explanation steps of one situation with the given model client. Returns (scores, details, run).
+    run is what the run-level scores of scoring_explanation.py need; it holds the final text and is never printed."""
     passages = FileRetriever(LAW_FILE).search(search_query(situation), MAX_PASSAGES)
-    llm = FakeLlm([_with_markers(text, passages) for text in scenario.model_texts])
-
     # The same two steps as the job graph: ask, check with the real guardrail, ask once more if it was rejected.
     final, first_code, rejected = None, None, None
     for attempt in range(MAX_ROUNDS):
@@ -181,15 +188,25 @@ def run_explanation(scenario: ExplanationScenario) -> ScenarioResult:
     scores = {**score.as_scores(), "template_correct": int(template_correct(situation))}
     details = {"from_model": score.from_model, "first_try": first_code is None, "first_code": first_code,
                "problems": list(score.problems)}
+    return scores, details, ExplanationRun(situation, passages, first_code, final)
+
+
+def run_explanation(scenario: ExplanationScenario) -> ScenarioResult:
+    situation = Situation(*scenario.situation)
+    passages = FileRetriever(LAW_FILE).search(search_query(situation), MAX_PASSAGES)
+    llm = FakeLlm([_with_markers(text, passages) for text in scenario.model_texts])
+    scores, details, _ = play_explanation(situation, llm)
+    first_code = details["first_code"]
+    score_problems = details["problems"]
     result = ScenarioResult(scenario.name, scenario.question, scores, details)
 
-    if bool(score.from_model) != scenario.expected_from_model:
-        result.failures.append(f"expected from_model {int(scenario.expected_from_model)}, got {score.from_model}"
+    if bool(scores["from_model"]) != scenario.expected_from_model:
+        result.failures.append(f"expected from_model {int(scenario.expected_from_model)}, got {scores['from_model']}"
                                f" (the guardrail said {first_code})")
     if first_code != scenario.expected_first_code:
         result.failures.append(f"expected first_code {scenario.expected_first_code}, got {first_code}")
     if scores["final_correct"] != 1:
-        result.failures.append(f"final_correct=0: {', '.join(score.problems)}")
+        result.failures.append(f"final_correct=0: {', '.join(score_problems)}")
     if scores["template_correct"] != 1:
         result.failures.append("template_correct=0")
     if first_code is not None:
@@ -247,7 +264,7 @@ def print_report(results: list[ScenarioResult]) -> None:
           f"Hard thresholds: {', '.join(HARD_THRESHOLDS)}.")
 
 
-def open_langfuse():
+def open_langfuse(mode: str = MODE):
     """The Langfuse client for --langfuse, or None after ONE line on stderr. The line names no key and no value:
     only that the settings are missing, or the class name of the error."""
     try:
@@ -259,7 +276,7 @@ def open_langfuse():
         print(NO_LANGFUSE, file=sys.stderr)
         return None
     try:
-        return make_client(settings, MODE)
+        return make_client(settings, mode)
     except Exception as exc:
         print(f"--langfuse: the Langfuse client could not be built ({type(exc).__name__}). Nothing was sent.",
               file=sys.stderr)
@@ -292,6 +309,10 @@ def main(argv: list[str] | None = None) -> int:
     """0 when every scenario passes its hard thresholds, 1 when one does not, 2 for a wrong command line or missing
     Langfuse settings (nothing runs then), 3 when the scenarios pass but the scores could not be sent."""
     argv = sys.argv[1:] if argv is None else argv
+    if "--real" in argv:
+        from app.evals import real_run  # only here: the offline run never loads the real mode
+
+        return real_run.main_real(argv)
     if argv not in ([], ["--langfuse"]):
         print(USAGE, file=sys.stderr)
         return 2
