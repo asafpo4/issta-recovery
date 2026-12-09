@@ -1312,6 +1312,69 @@ bash /home/ubuntu/issta/deploy/smoke_test.sh
 
 ---
 
+## Block 26: the evals (own, PR 18)
+
+**Purpose:** answer two questions with numbers: is the allocation of scarce seats fair, and is the law explanation correct. **Creates:** nothing on AWS. **Cost:** offline and `--random`: $0. `--real`: cents (a call to Bedrock Nova Pro; the price is not confirmed, so the cap on calls is the lock). **Needs:** the repo on the laptop, `uv`. *(own)*
+
+All commands run on the **Laptop**, in the agent-service folder:
+
+```bash
+cd ~/issta-project/services/agent-service
+```
+
+### 26.1 Offline: the 23 scenarios (no model)
+
+```bash
+uv run python -m app.evals
+```
+
+**Expected:** one row per scenario, A1 to A12 (allocation) and E1 to E11 (explanation), all `PASS`. Three lines that start with `E9:`, `E10:` and `E11:` say that the first model text was rejected (codes `digit`, `commitment_word`, `missing_section`): that is the point of those scenarios. The last line: `23 scenarios: 23 passed, 0 failed.` Exit code 0. Fail: a row with `FAIL` names the scenario and the check.
+
+### 26.2 Random allocation problems (no model)
+
+```bash
+uv run python -m app.evals --random
+```
+
+**Expected:** 200 generated problems (fixed seed 2026), then four lines `HARD: ... PASS`: the fallback is valid, has first choices before second choices, is stable, and `check_allocation` never accepts an overbooked or non-candidate allocation. A line `exactly optimal` shows about 98 percent. Other seeds and sizes: `--seed 7 --problems 1000`.
+
+### 26.3 Send the scores to Langfuse (no model)
+
+Needs `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` in the `.env` of agent-service.
+
+```bash
+uv run python -m app.evals --langfuse
+```
+
+**Expected:** the same table, and a last line `langfuse: sent 23 traces and 152 scores, environment eval-offline, mode offline.` **Langfuse** → traces with the environment `eval-offline`: one per scenario, with its scores. Without the settings the command stops with one line and sends nothing.
+
+### 26.4 The real model (asks you first)
+
+This is the only command that calls the model. It needs `BEDROCK_AWS_PROFILE` in `.env`: if `.env` has no `BEDROCK_AWS_PROFILE`, add it to `.env` first. `LLM_MODE=bedrock` on the command line changes the mode for that command only.
+
+1. **Laptop**: run the plan.
+
+```bash
+LLM_MODE=bedrock uv run python -m app.evals --real --runs 1
+```
+
+2. **Expected:** a plan, and nothing is called yet: the model id (from the settings), 17 scenarios, the runs, the **maximum number of model calls**, the hard cap (150 by default), an estimated maximum cost with the words `price NOT CONFIRMED`, and the question to type `yes`. Any other answer, or no terminal: nothing is called and the exit code is 2.
+3. Type `yes`. **Expected:** a report. There is no PASS or FAIL against a script: you see, per scenario and in total, how often the answer of the model was accepted (and the fallback reasons), `coverage_vs_fallback`, `cost_vs_fallback`, `guard_first_pass`, `final_correct_rate`, and the number of model calls made of the cap. Four runs per scenario (the default) used about 84 calls.
+4. A line `FAIL: E8 run 2: final_correct=0` means that a final text was wrong: a hard failure, exit code 1. To read the wrong text, add `--show-text`: it prints the text of every wrong explanation run **in the terminal only**, never to Langfuse, a file or a log (the scenarios are synthetic: no personal data).
+5. With the scores in Langfuse (environment `eval-real`):
+
+```bash
+LLM_MODE=bedrock uv run python -m app.evals --real --langfuse --runs 4 --show-text
+```
+
+**Expected:** `langfuse: sent 68 traces and 452 scores, environment eval-real, mode real.`
+
+**Limits:** `--max-calls N` lowers the cap. When the cap is reached, the run stops, drops the scenario in progress, and says what was not run.
+
+**Undo:** nothing to undo. The evals change no data.
+
+---
+
 ## Results (PR 11)
 
 Fill in "pass" or "fail" and a short note. No addresses, IDs or keys.
@@ -1345,3 +1408,30 @@ Filled in on 08-12-2026, from the Lambda console tests. No addresses, IDs or key
 | Block 18.4: data.gov.il from Lambda | pass | 08-12-2026 | The test answered "trips-service is not reachable": the feed was read first, then the post failed as expected while port 8000 was closed |
 | Block 19: the watcher end to end | pass | 08-12-2026 | The run reached trips-service: 150 rows, no disruption |
 | Block 20: the schedule | pass | 08-12-2026 | Two scheduled runs, 15 minutes apart |
+
+## Results (PR 16)
+
+Filled in from the PR 16 runs. No addresses, IDs or keys.
+
+| Check | Result | Date | Note |
+|---|---|---|---|
+| Block 24.1: `check_rag` | pass | - | One line per situation (8 lines), each with section ids; the return situations include 3(b)(2) |
+| Block 24.2: a real cancellation, before the wording fix of the passages | model text refused | - | `model=0 template=1 rejected={number_word:2}`: the passages had number words, so the model copied them and the guardrail refused the text |
+| Block 24.2: the same, after the wording fix | pass | - | `model=1 template=0 rejected={}`; the email arrived with the model text |
+| Block 23: the deploy | pass | - | The deploy was green |
+
+## Results (PR 18)
+
+The numbers are aggregated; no text of a model is kept here. The price of the model is not confirmed: the cap on calls is the lock.
+
+| Check | Result | Date | Note |
+|---|---|---|---|
+| Block 26.1: offline run | pass | 09-12-2026 | 23 of 23 scenarios pass |
+| Block 26.2: random problems (seed 2026, 200 problems) | pass | 09-12-2026 | Valid, first-before-second and stable in 100 percent; `allocate()` exactly optimal in 196 of 200 (98 percent), minimum 0.50 |
+| Block 26.2: random problems (4 other seeds, 1000 each) | pass | 09-12-2026 | The same three at 100 percent; `allocate()` exactly optimal in 96 to 98 percent, minimum 0.50 |
+| Block 26.2: the checker on random allocations | pass | 09-12-2026 | `check_allocation` accepted 0 overbooked or non-candidate allocations |
+| Block 26.4: real run 1 (1 run per scenario, before the fix of 18.8d) | finding | 09-12-2026 | 20 model calls. Allocation: accepted 7 of 9, fallback 2. Explanation: `final_correct_rate` 0.50 (4 of 8); 4 texts missed a required section |
+| Block 26.4: real run 2 (4 runs per scenario, after the fix: the guardrail requires the sections, the prompt names them) | finding | 09-12-2026 | 84 calls. Allocation: accepted 27 of 36, fallback 9 (`check_failed` 7, `worse_coverage` 2). Explanation: `final_correct_rate` 0.53 (17 of 32); 0 texts missed a section; the 15 failures were all forbidden phrases, 11 of them true sentences flagged by a too-strict check |
+| Block 26.4: real run 3 (4 runs per scenario, after the phrase check was made exact, 18.8e) | pass, with 2 failures reported | 09-12-2026 | 82 calls. Allocation: accepted 28 of 36, fallback 8 (`check_failed` 7, `worse_coverage` 1); `coverage_vs_fallback` 1.00 in every run; `cost_vs_fallback` 0.89 on average, cheaper in 4 runs (all A11); 0 unexcused priority inversions. A8 and A3: the model answer failed in all 4 runs and the guard used the fallback. Explanation: `guard_first_pass` 1.00, `final_correct_rate` 0.94 (30 of 32); the 2 failures are both E8: a sentence that says the traveler may choose a replacement flight when none is offered (a known limit) |
+| Block 26.3 and 26.4: Langfuse | pass | 09-12-2026 | 68 traces and 452 scores per 4-run real run |
+| Block 25: the smoke test of a deploy | to fill after the merge | | |
