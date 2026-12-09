@@ -1,11 +1,12 @@
 {% extends "base.html" %}
-{% block title %}{{ title }}{% endblock %}
+{# A message page takes a text key (the traveler pages: texts.py) or a plain text (the demo pages). #}
+{% block title %}{{ t(title_key) if title_key is defined else title }}{% endblock %}
 {% block body %}
 <header class="hero">
-  <h1>{{ title }}</h1>
+  <h1>{{ t(title_key) if title_key is defined else title }}</h1>
 </header>
 <div class="notice notice-warn">
-  <p>{{ text }}</p>
+  <p>{{ t(text_key) if text_key is defined else text }}</p>
 </div>
-{% if back is defined %}<p class="back"><a href="{{ back }}">Back to the demo</a></p>{% elif demo_back %}<p class="back"><a href="/demo">Back to the demo page</a></p>{% endif %}
+{% if back is defined %}<p class="back"><a href="{{ back }}">{{ t("back.demo") }}</a></p>{% elif demo_back %}<p class="back"><a href="{{ url("/demo") }}">{{ t("back.demo_page") }}</a></p>{% endif %}
 {% endblock %}

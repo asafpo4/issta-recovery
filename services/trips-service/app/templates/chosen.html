@@ -1,39 +1,39 @@
 {% extends "base.html" %}
-{% from "steps.html" import steps %}
-{% block title %}Your choice{% endblock %}
+{% from "steps.html" import steps with context %}
+{% block title %}{{ t("chosen.title") }}{% endblock %}
 {% block body %}
 {{ steps(3) }}
 <header class="hero">
 {% if done %}
-<h1>Your choice is confirmed</h1>
+<h1>{{ t("chosen.confirmed_title") }}</h1>
 {% else %}
-<h1>We recorded your choice</h1>
-<p class="lead">We have not finished it yet. We are still finishing it now.</p>
+<h1>{{ t("chosen.recorded_title") }}</h1>
+<p class="lead">{{ t("chosen.not_finished") }}</p>
 {% endif %}
 </header>
 {% if chosen and chosen.kind == "ALTERNATIVE" %}
 <section class="card">
-  <p class="route-line">Flight {{ chosen.flight_number }}, {{ chosen.route }}</p>
-  <p class="row">{% if chosen.direction == "A" %}Arrives in Israel {{ chosen.departs }}{% else %}Departs {{ chosen.departs }} (Israel time){% endif %}</p>
-  <p class="row">Compensation: {{ chosen.compensation }}</p>
+  <p class="route-line">{{ t("flight_line", number=ltr(chosen.flight_number), route=chosen.route) }}</p>
+  <p class="row">{% if chosen.direction == "A" %}{{ t("offers.arrives", time=ltr(chosen.departs)) }}{% else %}{{ t("offers.departs", time=ltr(chosen.departs)) }}{% endif %}</p>
+  <p class="row">{{ t("compensation_line", value=chosen.compensation) }}</p>
   {% if chosen.hotel %}<p>{{ chosen.hotel }}</p>{% endif %}
-  {% if done %}<p class="chip chip-ok">Your seats are confirmed.</p>{% endif %}
+  {% if done %}<p class="chip chip-ok">{{ t("chosen.seats") }}</p>{% endif %}
 </section>
 {% elif chosen %}
 <section class="card">
-  <p class="row">Refund: {{ chosen.amount }}</p>
-  <p class="row">Compensation with the refund: {{ chosen.compensation }}</p>
+  <p class="row">{{ t("refund_line", amount=chosen.amount) }}</p>
+  <p class="row">{{ t("refund_compensation", value=chosen.compensation) }}</p>
   {% if chosen.hotel %}<p>{{ chosen.hotel }}</p>{% endif %}
-  {% if done %}<p class="chip chip-ok">{% if delayed %}Your refund is recorded.{% else %}Your booking is cancelled.{% endif %}</p>{% endif %}
+  {% if done %}<p class="chip chip-ok">{% if delayed %}{{ t("chosen.refund_recorded") }}{% else %}{{ t("chosen.booking_cancelled") }}{% endif %}</p>{% endif %}
 </section>
 {% endif %}
 {% if hotel_contact %}<div class="notice notice-warn"><p>{{ hotel_contact }}</p></div>{% endif %}
 {% if not done and chosen %}
-<p class="muted">Press the button to try again. It is safe to press it more than once.</p>
-<form method="post" action="/offers/{{ token }}/choose">
+<p class="muted">{{ t("chosen.retry") }}</p>
+<form method="post" action="{{ url("/offers/" ~ token ~ "/choose") }}">
   <input type="hidden" name="offer_id" value="{{ chosen.id }}">
-  <button type="submit" class="primary">Finish now</button>
+  <button type="submit" class="primary">{{ t("chosen.finish") }}</button>
 </form>
 {% endif %}
-{% if demo_back %}<p class="back"><a href="/demo">Back to the demo page</a></p>{% endif %}
+{% if demo_back %}<p class="back"><a href="{{ url("/demo") }}">{{ t("back.demo_page") }}</a></p>{% endif %}
 {% endblock %}

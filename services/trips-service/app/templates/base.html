@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang }}" dir="{{ text_dir }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -13,6 +13,8 @@
 </style>
 </head>
 <body>
+{# The language switch: a plain link, on the traveler pages only (they have a token). The demo pages have none. #}
+{% if switch_href %}<p class="switch"><a href="{{ switch_href }}">{{ t("switch") }}</a></p>{% endif %}
 {% block body %}{% endblock %}
 </body>
 </html>

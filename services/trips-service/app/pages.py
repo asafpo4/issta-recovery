@@ -2,6 +2,8 @@
 
 The token in the link is a bearer secret: whoever has it sees the page. So the page has no name and no
 email, it is never cached, it sends no Referer, and the access log never shows the token.
+
+The page is in English, or in Hebrew with ?lang=he (slice 1b-1). The language is in the query only: no cookie.
 """
 
 import logging
@@ -18,23 +20,14 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from app import texts
 from app.agent import get_agent_client
 from app.choice import finish_choice
 from app.config import get_settings
 from app.feed import CANCELLED, DELAY_5H
 from app.internal import get_now
-from app.messages import (
-    DELAY_5H_RIGHTS,
-    HOTEL_CONTACT,
-    KEEP_FLIGHT,
-    compensation_text,
-    duration_text,
-    format_money,
-    format_nis,
-    format_time,
-    hotel_line,
-    route_text,
-)
+from app.messages import DELAY_5H_RIGHTS, KEEP_FLIGHT, format_time
+from app.texts import lang_of, ltr, page_url, t
 from app.webhooks import get_db
 
 router = APIRouter(tags=["pages"])
@@ -84,49 +77,50 @@ class Page:
     context: dict = field(default_factory=dict)
 
 
-NOT_FOUND = Page(404, "message.html", {"title": "Page not found", "text": "This link does not lead to an offer."})
-EXPIRED = Page(410, "message.html", {"title": "Offer expired", "text": "This offer has expired."})
+# The title and the text of a message page are text keys (texts.py), so each one has its Hebrew.
+NOT_FOUND = Page(404, "message.html", {"title_key": "error.not_found.title", "text_key": "error.not_found.text"})
+EXPIRED = Page(410, "message.html", {"title_key": "error.expired.title", "text_key": "error.expired.text"})
 UNAVAILABLE = Page(
-    410, "message.html", {"title": "Offer unavailable", "text": "This offer is no longer available."}
+    410, "message.html", {"title_key": "error.unavailable.title", "text_key": "error.unavailable.text"}
 )
 ALREADY_CHOSE_OTHER = Page(
-    409, "message.html", {"title": "Choice already made", "text": "You already chose another option."}
+    409, "message.html", {"title_key": "error.already.title", "text_key": "error.already.text"}
 )
 HOLD_ENDED = Page(
-    409, "message.html", {"title": "Hold ended", "text": "This hold ended. Please choose another option."}
+    409, "message.html", {"title_key": "error.hold_ended.title", "text_key": "error.hold_ended.text"}
 )
 
 
-def _offer_view(row, now: datetime) -> dict:
-    """One offer row as plain text for the template. Times are Israel time, money has two decimals."""
+def _offer_view(row, now: datetime, lang: str = "en") -> dict:
+    """One offer row as text for the template, in the page's language. Times are Israel time, money has two decimals."""
     offer_id, kind, number, direction, airport, scheduled, refund, compensation, expires = row[4:13]
     if kind == "REFUND":
         return {
             "id": offer_id,
             "kind": kind,
-            "amount": format_nis(refund),
-            "compensation": format_money(compensation),
+            "amount": texts.money(refund, lang),
+            "compensation": texts.money_or_none(compensation, lang),
             "valid_until": format_time(expires),
-            "hotel": hotel_line(row[17]),
+            "hotel": texts.hotel_text(row[17], lang),
         }
     return {
         "id": offer_id,
         "kind": kind,
         "flight_number": number,
         "direction": direction,  # D or A: the page says "Departs" or "Arrives in Israel"
-        "route": route_text(direction, airport),
+        "route": texts.route(direction, airport, lang),
         "departs": format_time(scheduled),
-        "compensation": compensation_text(compensation, row[16]),
+        "compensation": texts.compensation(compensation, row[16], lang),
         "held_until": format_time(expires),
         "held": expires > now,  # a hold can end before the token does
-        "hotel": hotel_line(row[17]),
+        "hotel": texts.hotel_text(row[17], lang),
         # A delay of 8h or more: this offer is the traveler's own flight at its new time.
         "own_flight": row[14] == CANCELLED and (number, direction, scheduled) == (row[19], row[20], row[15]),
     }
 
 
-def build_page(conn: psycopg.Connection, token: str, now: datetime) -> Page:
-    """Decide what the page says. Reads only: the connection is set read-only, so a write would fail.
+def build_page(conn: psycopg.Connection, token: str, now: datetime, lang: str = "en") -> Page:
+    """Decide what the page says, in `lang`. Reads only: the connection is set read-only, so a write would fail.
 
     The connection must have no open transaction. It stays read-only afterwards.
     """
@@ -139,7 +133,7 @@ def build_page(conn: psycopg.Connection, token: str, now: datetime) -> Page:
     if not rows:
         return NOT_FOUND
     case_status, token_expires_at, chosen_offer_id, booking_status = rows[0][:4]
-    offers = [_offer_view(row, now) for row in rows if row[4] is not None]
+    offers = [_offer_view(row, now, lang) for row in rows if row[4] is not None]
     if case_status == "CONTACT":
         # The case gave up on its alternatives, whatever their hold time says. Only the refund is left.
         for offer in offers:
@@ -148,12 +142,12 @@ def build_page(conn: psycopg.Connection, token: str, now: datetime) -> Page:
     # "You can choose to fly on it" only while that offer can really be chosen.
     late_by = None
     if any(o["kind"] == "ALTERNATIVE" and o["own_flight"] and o["held"] for o in offers):
-        late_by = duration_text(rows[0][15] - rows[0][21])
+        late_by = texts.duration(rows[0][15] - rows[0][21], lang)
 
     # 2. A finished choice is always shown, even after the token expired or the booking changed.
     if case_status in ("CHOSEN", "DONE"):
         chosen = next((o for o in offers if o["id"] == chosen_offer_id), None)
-        hotel_contact = HOTEL_CONTACT if rows[0][18] else None
+        hotel_contact = t("hotel_contact", lang) if rows[0][18] else None
         if chosen and hotel_contact:
             chosen["hotel"] = ""  # the change was not made, so do not describe it
         return Page(200, "chosen.html", {"done": case_status == "DONE", "chosen": chosen, "token": token,
@@ -183,20 +177,47 @@ def build_page(conn: psycopg.Connection, token: str, now: datetime) -> Page:
 
 
 def render(template: str, context: dict) -> str:
-    """The HTML of one template. Pure: no settings, no request. The server and the preview script both call it,
-    so the preview shows exactly what the server renders."""
-    return ENV.get_template(template).render(**context)
+    """The HTML of one template, in the language of context['lang'] (English unless it is 'he').
+
+    Pure: no settings, no request. The server and the preview script both call it, so the preview shows exactly
+    what the server renders. A context with a 'token' is a traveler page: it gets the language switch.
+    """
+    lang = lang_of(context.get("lang"))
+    switch_href = None
+    if context.get("traveler"):
+        # The same page in the other language, as a query only, so the page never shows its token again.
+        # A refused POST page is not a traveler page here (no switch): its form action keeps the language.
+        other = "en" if lang == "he" else "he"
+        switch_href = f"?lang={other}"
+    values = {
+        **context,
+        "lang": lang,
+        "text_dir": "rtl" if lang == "he" else "ltr",
+        "switch_href": switch_href,
+        "t": lambda key, **v: t(key, lang, **v),
+        "ltr": lambda value: ltr(value, lang),
+        "url": lambda path: page_url(path, lang),
+    }
+    return ENV.get_template(template).render(**values)
 
 
-def render_page(page: Page) -> HTMLResponse:
+def render_page(page: Page, lang: str = "en", token: str | None = None, from_post: bool = False) -> HTMLResponse:
     # demo_back: the traveler pages link back to the demo page, under local only (step 10.5). Outside local it is False.
-    context = {**page.context, "demo_back": get_settings().app_env == "local"}
+    context = {**page.context, "demo_back": get_settings().app_env == "local", "lang": lang}
+    if token is not None:
+        context["token"] = token
+        # A GET traveler page gets the language switch. A refused POST gets none: the page must not show the
+        # token again (the old rule for error pages), and the traveler can switch from the offers page.
+        context["traveler"] = not from_post
     return HTMLResponse(render(page.template, context), status_code=page.status, headers=PAGE_HEADERS)
 
 
 @router.get("/offers/{token}", response_class=HTMLResponse)
-def offer_page(token: str, conn: psycopg.Connection = Depends(get_db), now: datetime = Depends(get_now)):
-    return render_page(build_page(conn, token, now))
+def offer_page(
+    token: str, request: Request, conn: psycopg.Connection = Depends(get_db), now: datetime = Depends(get_now)
+):
+    lang = lang_of(request.query_params.get("lang"))
+    return render_page(build_page(conn, token, now, lang), lang, token)
 
 
 # ---------- the choice ----------
@@ -323,16 +344,18 @@ async def choose_page(
     # site cannot know the path, so it cannot send this request. The choice is a POST, never a GET,
     # because mail scanners and link previews open every link they find.
     # The form is read by hand (no python-multipart): a bad body must be our 404 page, not a JSON 422.
+    lang = lang_of(request.query_params.get("lang"))
     body = await read_form(request)
     offer_id = None if body is None else parse_offer_id(body)
     if offer_id is None or not TOKEN_SHAPE.fullmatch(token):
-        return render_page(NOT_FOUND)  # no lookup, no write
+        return render_page(NOT_FOUND, lang, token, from_post=True)  # no lookup, no write
     key = get_settings().internal_key.get_secret_value()
     refused = await run_in_threadpool(choose_and_finish, conn, agent, key, token, offer_id, now)
     if refused is not None:
-        return render_page(refused)
+        return render_page(refused, lang, token, from_post=True)
     # 303: the browser follows with a GET, so a refresh of the page does not send the form again.
-    return RedirectResponse(f"/offers/{token}", status_code=303, headers=PAGE_HEADERS)
+    # The language stays in the link, so the page after the choice is in the same language.
+    return RedirectResponse(page_url(f"/offers/{token}", lang), status_code=303, headers=PAGE_HEADERS)
 
 
 # ---------- keep the token out of the logs ----------
