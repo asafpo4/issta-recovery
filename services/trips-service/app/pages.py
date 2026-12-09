@@ -178,11 +178,16 @@ def build_page(conn: psycopg.Connection, token: str, now: datetime) -> Page:
     )
 
 
+def render(template: str, context: dict) -> str:
+    """The HTML of one template. Pure: no settings, no request. The server and the preview script both call it,
+    so the preview shows exactly what the server renders."""
+    return ENV.get_template(template).render(**context)
+
+
 def render_page(page: Page) -> HTMLResponse:
     # demo_back: the traveler pages link back to the demo page, under local only (step 10.5). Outside local it is False.
     context = {**page.context, "demo_back": get_settings().app_env == "local"}
-    html = ENV.get_template(page.template).render(**context)
-    return HTMLResponse(html, status_code=page.status, headers=PAGE_HEADERS)
+    return HTMLResponse(render(page.template, context), status_code=page.status, headers=PAGE_HEADERS)
 
 
 @router.get("/offers/{token}", response_class=HTMLResponse)
