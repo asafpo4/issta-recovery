@@ -289,16 +289,27 @@ def confirmation_text_alternative(
     )
 
 
+# A refund of the RETURN flight leaves the traveler without a flight home, maybe abroad. Fixed text: no address,
+# no phone, no link (like the other contact lines in this file).
+HOME_HELP = "If you need help getting home, please contact an Issta representative."
+
+
 def confirmation_text_refund(
-    refund_amount: Decimal, compensation: Decimal, delayed: bool = False, hotel: dict | None = None
+    refund_amount: Decimal,
+    compensation: Decimal,
+    delayed: bool = False,
+    hotel: dict | None = None,
+    return_leg: bool = False,
 ) -> str:
-    """The notification when the traveler's refund is recorded."""
+    """The notification when the traveler's refund is recorded. return_leg: the refunded flight is the return
+    one, whatever the disruption type, so the last line says whom to contact to get home."""
     return "\n".join(
         [
             "Your choice is confirmed.",
             f"{'Your refund is recorded' if delayed else 'Your booking is cancelled'}. Refund: {format_nis(refund_amount)}. "
             f"Compensation with the refund: {format_money(compensation)}.",
             *([hotel_line(hotel)] if hotel is not None else []),
+            *([HOME_HELP] if return_leg else []),
         ]
     )
 

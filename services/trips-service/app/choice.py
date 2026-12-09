@@ -147,7 +147,7 @@ def _complete(conn: psycopg.Connection, case_id: int, hotel_ok: bool) -> bool:
             )
         conn.execute("UPDATE booking SET status = 'REFUNDED' WHERE id = %s", (booking_id,))
         text = confirmation_text_refund(refund, compensation, delayed=disruption_type == DELAY_5H,
-                                        hotel=hotel if hotel_ok else None)
+                                        hotel=hotel if hotel_ok else None, return_leg=leg == "return")
 
     bodies = [text]
     if hotel is not None:
