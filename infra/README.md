@@ -749,7 +749,7 @@ Names must match **exactly**: `deploy/write_env.sh` and `deploy/deploy.sh` read 
 
 | Name | What the value is | Where you get it |
 |---|---|---|
-| `EC2_HOST` | The Elastic IP of `asaf-issta-app`. The address only, no port | Block 5: EC2 → **Elastic IPs** → the address of `asaf-issta-eip` |
+| `EC2_HOST` | The domain name `issta.oz-ai.click`, not the Elastic IP. The name only: no `http://`, no port. The deploy builds the links in the emails from it (`PUBLIC_BASE_URL=http://$EC2_HOST:8000`) | The domain name of the project. Block 5 still gives the Elastic IP of `asaf-issta-eip`, the address the name points to |
 | `POSTGRES_PASSWORD` | A random key (see below) | Generate it |
 | `WEBHOOK_KEY` | A random key (see below) | Generate it. The Lambda (PR 15) needs the same value |
 | `INTERNAL_KEY` | A random key (see below) | Generate it |
@@ -1506,6 +1506,52 @@ Run query A, query B and query C again, exactly as in 28.1 (the helper `q` stays
 
 **To repeat:** run 28.2 again. Nothing needs a reset.
 
+## Block 29: the rehearsal of 2026-12-10 (own, PR 20)
+
+**Purpose:** prove the whole path once with a real cancellation in the live airline feed: the watcher reads the feed, `trips-service` opens a case, the explanation comes from RAGFlow (or from the template when RAGFlow is off), and the email reaches your verified address. **Creates:** nothing new on AWS. **Cost:** $0 extra (the normal Lambda run and RAGFlow calls). **Needs:** the instance running, RAGFlow running for 29.1 to 29.3, the Lambda settings (block 18.3), your verified address. *(own)*
+
+**Warning.** Step 29.2 runs the watcher on the **real** feed. Only a real cancellation makes a case. Run it once, with the EventBridge rule still disabled (block 20).
+
+### 29.1 Check the explanation with RAGFlow on
+
+Run the check of block 24.1 (`check_rag`), with RAGFlow on.
+
+**Expected:** 8 lines, one per situation, each with its section ids.
+
+### 29.2 Run the watcher once by hand
+
+Run the Lambda once from the console (block 18.4 style), with port 8000 open to Anywhere for this test only (block 19).
+
+**Expected:** status `ok`; `rows` greater than 0 (about 135 today); `accepted` 0 when the feed has no new cancellation of a flight with bookings, or 1 or more when it has. A run with no error is a pass.
+
+In the rehearsal of 10-12-2026, the accepted row was the real cancellation of flight 972, from JFK to Ben Gurion, arriving 11-12-2026 at 08:10 Israel time. The watcher ignored its matching outbound flight 971, which was also cancelled.
+
+### 29.3 The case and the explanation
+
+**Expected:** a case is opened for each accepted row. In the rehearsal no alternative existed for flight 972, so the offer was only the refund; when alternatives exist the page lists them.
+
+- **Event A** (a demo cancellation of a return flight from the demo page, morning of 10-12-2026, RAGFlow on, alternatives existed): the log line `explanations: model=1 template=0 calls=1 rag=ragflow rejected={}`; the paragraph cites 6(a)(2), 3(b)(2) and 6(c).
+- **Event B** (the real cancellation of flight 972): the emailed paragraph was written by the model and cites 6(a)(2), 6(a)(3) and 3(b)(2). The log line of this case was not checked.
+
+### 29.4 The email
+
+**Expected:** the email arrives at your verified address within about one minute. Open the offer link on a phone, on mobile data: the page opens.
+
+### 29.5 RAGFlow off
+
+Stop RAGFlow (block 24.3), then look at the explanation of a case again.
+
+**Expected:** the template text is used, not the model text. The offers are the same as in 29.2.
+
+Start RAGFlow again (block 6.1) if you still work with it.
+
+### 29.6 After the test
+
+1. Close port 8000 to Anywhere if it is still open. The rule stays disabled.
+2. Open the Lambda's environment variable `TRIPS_URL` (block 18.3). **Expected:** the domain name, not the Elastic IP. If it still holds the address, change it to the domain name.
+
+**Known limit:** the links are plain `http`. The check of the explanation looks at its form, not at its meaning (see the plan, PR 20).
+
 ## Results (PR 11)
 
 Fill in "pass" or "fail" and a short note. No addresses, IDs or keys.
@@ -1565,4 +1611,32 @@ The numbers are aggregated; no text of a model is kept here. The price of the mo
 | Block 26.4: real run 2 (4 runs per scenario, after the fix: the guardrail requires the sections, the prompt names them) | finding | 09-12-2026 | 84 calls. Allocation: accepted 27 of 36, fallback 9 (`check_failed` 7, `worse_coverage` 2). Explanation: `final_correct_rate` 0.53 (17 of 32); 0 texts missed a section; the 15 failures were all forbidden phrases, 11 of them true sentences flagged by a too-strict check |
 | Block 26.4: real run 3 (4 runs per scenario, after the phrase check was made exact, 18.8e) | pass, with 2 failures reported | 09-12-2026 | 82 calls. Allocation: accepted 28 of 36, fallback 8 (`check_failed` 7, `worse_coverage` 1); `coverage_vs_fallback` 1.00 in every run; `cost_vs_fallback` 0.89 on average, cheaper in 4 runs (all A11); 0 unexcused priority inversions. A8 and A3: the model answer failed in all 4 runs and the guard used the fallback. Explanation: `guard_first_pass` 1.00, `final_correct_rate` 0.94 (30 of 32); the 2 failures are both E8: a sentence that says the traveler may choose a replacement flight when none is offered (a known limit) |
 | Block 26.3 and 26.4: Langfuse | pass | 09-12-2026 | 68 traces and 452 scores per 4-run real run |
-| Block 25: the smoke test of a deploy | to fill after the merge | | |
+| Block 25: the smoke test of a deploy | pass | 09-12-2026 | Deploys #7, #8 and #9 were green; the smoke step took about 10 to 12 seconds each |
+
+## Results (PR 19)
+
+Filled in on 09-12-2026, on the live system. No addresses, IDs or links.
+
+| Check | Result | Date | Note |
+|---|---|---|---|
+| Block 27.3 steps 1 to 3: offer page, Hebrew mode, language switch | pass | 09-12-2026 | The English and the Hebrew offer pages were checked by hand |
+| Block 27.3 step 4: confirm page | pass | 09-12-2026 | Checked by hand. The page only reads the choice |
+| Block 27.3 step 6: calendar file | pass | 09-12-2026 | The `.ics` file downloaded |
+| Block 27.2: dark mode | pass | 09-12-2026 | Checked on the device |
+| Block 27.3 step 7: demo page | pass | 09-12-2026 | The demo page was checked by hand. The Hebrew demo page is not listed in this check |
+
+## Results (PR 20)
+
+Filled in on 10-12-2026, on the live instance. No addresses, IDs or keys.
+
+| Check | Result | Date | Note |
+|---|---|---|---|
+| Block 28.2: the repair | pass | 10-12-2026 | `repair: 58 bookings got the verified address, 2 flights left uncovered (all their bookings have cases)` |
+| Block 28.3: query A | pass | 10-12-2026 | 2 rows. Both flights have only bookings with a case, which matches the 2 uncovered flights of the log |
+| Return-flight cancellation after the repair | pass | 10-12-2026 | The email arrived at the verified address |
+| Block 29.1: `check_rag` | pass | 10-12-2026 | 8 lines, each with sections |
+| Block 29.2: the watcher run (event B) | pass | 10-12-2026 | `status` ok; `accepted` 1 (flight 972, real cancellation); `ignored` 1 (flight 971) |
+| Block 29.3: the explanation, event A (demo, return flight) | pass | 10-12-2026 | `model=1 template=0 calls=1 rag=ragflow rejected={}`; cites 6(a)(2), 3(b)(2) and 6(c) |
+| Block 29.3: the explanation, event B (real cancellation) | pass | 10-12-2026 | Model text; cites 6(a)(2), 6(a)(3) and 3(b)(2). The log line of this case was not checked |
+| Block 29.4: the email on a phone | pass | 10-12-2026 | Arrived within about one minute; the offer link opened on mobile data |
+| Block 29.5: RAGFlow off | pass | 10-12-2026 | The template text was used; the offers did not change |

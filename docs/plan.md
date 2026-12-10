@@ -275,6 +275,39 @@ M2 depends on Bedrock, so we check it first: one `converse` call from the laptop
 - Emails stay English. The only Hebrew in an email is one link line.
 - Hebrew is not offered for the model's own text. The stored explanation is English only.
 
+**PR 20: what was built** (the seed covers the return flights)
+
+| Part | What it is |
+|---|---|
+| The problem | Before this PR, a future flight could have only fake bookings. A cancellation of such a flight sent no email to your verified address |
+| `pick_cover` | `services/trips-service/app/seed.py`: chooses the bookings that get the verified address, so every flight with a booking has at least one. One booking covers its outbound and its return flight when both need it |
+| `repair_verified_coverage` | `app/seed.py`: the same choice, applied to the live data. It changes only bookings with no case, never takes an address away, and a second run changes nothing. It logs counts, never an address |
+| Runs at boot and deploy | `asaf-issta-seed.service` runs the repair at every start and every deploy, so the next deploy repaired the live data |
+| Block 28 | The checks: query A (flights with no verified booking), query B (counts), query C (a fingerprint of the bookings with a case, which must not change) |
+| Live result | 58 bookings got the verified address; 2 flights were left uncovered, and both have only bookings with a case. Query A returned those 2 rows |
+
+**Live proof on 10-12-2026** (runbook block 29)
+
+Two events, each measured on its own. The log line and the citations below belong to the event named in each row.
+
+| Step | Result |
+|---|---|
+| `check_rag`, RAGFlow on | 8 situation lines, each with sections |
+| Event A: a demo cancellation of a return flight, from the demo page, morning of 10-12-2026, RAGFlow on | Alternatives existed. Log line `explanations: model=1 template=0 calls=1 rag=ragflow rejected={}`; the paragraph cites 6(a)(2), 3(b)(2) and 6(c) |
+| Event B: the real cancellation of flight 972 (JFK to Ben Gurion, arriving 11-12-2026 at 08:10 Israel time), seen by the watcher | Watcher run by hand (rule still disabled): status ok; rows greater than 0 (135 that day); accepted 1; ignored 1 (flight 971, its matching outbound, also cancelled) |
+| Event B: the case | Opened. No alternative existed, so the offer was only the refund |
+| Event B: the emailed paragraph | Written by the model; cites 6(a)(2), 6(a)(3) and 3(b)(2). The log line of this case was not checked |
+| Event B: the email | Arrived at the verified address within about one minute. The offer link opened from a phone on mobile data |
+| RAGFlow off (rehearsal; the case is not recorded) | The template text was used; the offers did not change |
+
+The Langfuse trace of one job (the event is not recorded) shows: `choose` (one model call, 1,427 tokens), `save_plan`, `hold`, `plan_explanations` (RAG: ragflow), `explain` (one model call, 980 tokens), `guardrail`, `finalize_explanations`. The model is called twice per job.
+
+**Honest limits**
+- The links are plain `http`.
+- The guardrail checks the form of the explanation, not its meaning. The stated reason for "no compensation" can be close to the right one without being exact.
+- A flight whose bookings all have cases stays uncovered by the repair (block 28, `M`).
+- The repair gives 1 to 2 emails per cancelled flight.
+
 ---
 
 ## What moved (order only, decisions unchanged)
