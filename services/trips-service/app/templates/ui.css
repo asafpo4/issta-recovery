@@ -89,8 +89,16 @@ a { color: var(--link); }
 
 .muted { color: var(--muted); }
 
+/* The top bar of every page: the logo, and the language link at the end side (it mirrors in Hebrew). */
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-block: 0 var(--space-4);
+}
+.brand .switch { margin: 0; font-size: 0.9375rem; }
 /* The logo at the top of every page. Its background is white, so it sits on a white rounded box in dark mode too. */
-.brand { margin-block: 0 var(--space-4); }
 .logo {
   display: block;
   max-inline-size: 100%;
@@ -111,7 +119,8 @@ a { color: var(--link); }
 }
 
 /* The title area at the top of a page. */
-.hero { margin-block: var(--space-6) var(--space-5); }
+.hero { margin-block: var(--space-7) var(--space-6); text-align: center; }
+.hero h1 { font-size: clamp(1.75rem, 4vw, 2.5rem); letter-spacing: -0.02em; }
 .lead { color: var(--muted); font-size: 1.1875rem; margin-block-end: 0; }
 
 /* Progress strip: Offer, Review, Confirmed. */
@@ -169,7 +178,9 @@ a { color: var(--link); }
   gap: var(--space-2);
   margin-block-end: var(--space-3);
 }
-.route-line { font-size: 1.25rem; font-weight: 600; margin-block-end: var(--space-2); }
+/* The option number is a small label; the line below it (the route) is the main line. */
+.card-head h2 { font-size: 0.875rem; font-weight: 600; color: var(--muted); }
+.route-line { font-size: 1.375rem; font-weight: 600; margin-block-end: var(--space-2); }
 .row { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-block-end: var(--space-1); }
 .label { color: var(--muted); }
 .card form { margin-block-start: var(--space-4); }
@@ -207,6 +218,11 @@ button, .btn {
   cursor: pointer;
 }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+/* Press feedback: a small shrink while pressed. Off for people who ask for less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  button { transition: transform 0.1s ease; }
+  button:active { transform: scale(0.97); }
+}
 .card button { inline-size: 100%; }
 @media (min-width: 30rem) {
   .card button { inline-size: auto; }
@@ -287,6 +303,22 @@ pre { white-space: pre-wrap; margin: 0; font: inherit; }
 .flight-actions button { padding-inline: var(--space-4); white-space: nowrap; }
 /* The buttons sit level with the text of their row, not at its top edge (the cells of the demo tables). */
 .table-card td { vertical-align: middle; }
+/* The repeated actions of the demo (the disruption buttons and the timers) are neutral: a white pill with a thin border.
+   The accent stays for the traveler's own buttons. */
+.table-card button, .timers-row button {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+  font-size: 0.9375rem;
+}
+/* Calmer tables: small grey column headings, more room in each row, no line under the last row. */
+.table-card th { font-size: 0.875rem; font-weight: 600; color: var(--muted); }
+.table-card td { padding-block: var(--space-3); }
+.table-card tr:last-child td { border-block-end: 0; }
+/* The "Open offer page" link stays on one line; the other columns give up the room. */
+.table-card td a { white-space: nowrap; }
+/* A long offer link in the Notification column may break inside the word, so the table fits its card. */
+.table-card pre { overflow-wrap: anywhere; }
 /* Room above the Timers heading (the note before it), and between the heading and its buttons. The heading
    itself keeps its plain <h2> markup. */
 .after-tables { margin-block-end: var(--space-6); }
