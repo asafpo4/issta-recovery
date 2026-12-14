@@ -45,6 +45,8 @@ LOGO_ATTACHMENT = {
     "ContentType": "image/png",
     "ContentDisposition": "INLINE",
     "ContentId": LOGO_CID,
+    # Without this SES treats the bytes as 7-bit text, and the PNG arrives broken.
+    "ContentTransferEncoding": "BASE64",
     "RawContent": LOGO_BYTES,
 }
 

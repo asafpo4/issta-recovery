@@ -1,5 +1,6 @@
 """Slice C: the notification is also sent as HTML, with the logo inline. The stored text stays the plain part."""
 
+import base64
 import json
 import logging
 
@@ -152,6 +153,7 @@ def test_the_email_has_the_stored_text_the_html_and_the_inline_logo(db):
             "ContentType": "image/png",
             "ContentDisposition": "INLINE",
             "ContentId": LOGO_CID,
+            "ContentTransferEncoding": "BASE64",
             "RawContent": LOGO_BYTES,
         }
     ]
@@ -221,4 +223,7 @@ def test_the_real_client_accepts_the_request_with_the_attachment(db, fake_aws_ke
     [request] = sent
     [attachment] = request["Content"]["Simple"]["Attachments"]
     assert attachment["ContentId"] == LOGO_CID and attachment["ContentDisposition"] == "INLINE"
+    assert attachment["ContentTransferEncoding"] == "BASE64"
+    # boto3 puts the bytes into the JSON request as base64 itself: we hand it the raw PNG, not encoded twice.
+    assert base64.b64decode(attachment["RawContent"]) == LOGO_BYTES
     assert state(db, new) == ("SENT", 1)
