@@ -1,7 +1,7 @@
 """PR 19, slice 3: the demo page in Hebrew (?lang=he) on the shared design. English stays exactly as it was.
 
-The demo is for the presenter. Its tables, buttons, forms and redirects keep the language in the query, and the
-stored notification texts (English emails) are shown unchanged, left to right.
+The demo is for the presenter. Its lists, buttons, forms, links and redirects keep the language in the query. The
+stored notification texts are not on this page.
 """
 
 import html as htmllib
@@ -60,7 +60,7 @@ def test_the_hebrew_page_is_right_to_left_and_in_hebrew(api, flight):
     html = response.text
     assert '<html lang="he" dir="rtl">' in html
     assert texts.t("demo.title", "he") in html and texts.t("demo.cancel", "he") in html
-    assert texts.t("demo.outbound_heading", "he") in html
+    assert texts.t("demo.cases_heading", "he") in html
 
 
 def test_the_hebrew_page_has_the_same_headers(api, flight):
@@ -132,33 +132,27 @@ def test_a_refused_button_in_hebrew_is_a_hebrew_message_page(api, db, flight, su
     assert texts.t("demo.not_here.title", "he") in response.text and '<html lang="he" dir="rtl">' in response.text
 
 
-# ---------- the stored notifications: unchanged, left to right ----------
+# ---------- the stored notifications are not shown ----------
 
 
 @pytest.mark.parametrize("path", ["/demo", "/demo?lang=he"])
-def test_the_stored_notification_is_unchanged_in_a_left_to_right_element(api, db, flight, path):
+def test_the_stored_notification_is_not_on_the_page(api, db, flight, path):
     with_notification(db)
     html = api.get(path).text
-    assert f'<pre dir="ltr">{htmllib.escape(NOTE_BODY)}</pre>' in html
-
-
-def test_the_hebrew_note_is_above_the_notifications_in_hebrew_only(api, db, flight):
-    with_notification(db)
-    note = texts.t("demo.notes_english", "he")
-    hebrew = api.get("/demo?lang=he").text
-    english = api.get("/demo").text
-    assert note in hebrew and note not in english
-    assert hebrew.index(note) < hebrew.index('<pre dir="ltr">')
+    assert htmllib.escape(NOTE_BODY) not in html and "Choose here" not in html
 
 
 # ---------- the lists, labels and notices ----------
 
 
-def test_the_hebrew_flight_table_has_the_hebrew_headers_and_the_route(api, db, flight):
+def test_the_hebrew_page_has_the_hebrew_headers_counts_and_tiles(api, db, flight):
+    with_notification(db)
     html = api.get("/demo?lang=he").text
-    for key in ("demo.col.flight", "demo.col.route", "demo.col.departs", "demo.col.days", "demo.col.passengers"):
-        assert texts.t(key, "he") in html
-    assert texts.route("D", "TLV", "he") in html
+    for key in ("demo.col.case", "demo.col.flight", "demo.col.status", "demo.col.link",
+                "demo.tile.today", "demo.tile.tomorrow", "demo.tile.waiting", "demo.tile.agent"):
+        assert texts.t(key, "he") in html, key
+    assert texts.t("demo.count.one", "he") in html
+    assert texts.t("demo.passengers.many", "he", n=2) in html
 
 
 def test_the_hebrew_time_buttons_are_the_hebrew_labels(api, flight):

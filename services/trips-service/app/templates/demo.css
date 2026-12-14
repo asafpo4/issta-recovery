@@ -1,0 +1,50 @@
+/* The demo dashboard only: demo.html includes this after ui.css. Logical properties only, so Hebrew needs nothing
+   extra. The map keeps its dark background in light and dark mode. */
+body { max-inline-size: 76rem; }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--space-3); }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); }
+.tile-number { display: block; font-size: 2rem; color: var(--link); }
+.tile span { font-size: 0.875rem; }
+
+/* On a narrow screen the map scrolls sideways: shrunk labels would be too small to read. */
+.route-map { background: #0f1b28; border-radius: var(--radius); margin-block: var(--space-4); overflow-x: auto; }
+.route-map svg { display: block; inline-size: 100%; min-inline-size: 40rem; block-size: auto; }
+.ring { fill: none; stroke: #2a3a4a; stroke-dasharray: 3 6; }
+.ring-text { fill: #7d93a8; font-size: 12px; }
+.route { fill: none; }
+.route.busy { stroke: #30d158; opacity: 0.85; }
+.dot.quiet { fill: #4a5d70; }
+.dot.busy { fill: #30d158; }
+.leader { stroke: #7d93a8; stroke-width: 0.7; opacity: 0.6; }
+.place { fill: #e8eef4; font-size: 15px; font-weight: 600; }
+.route-map a:hover .place, .route-map a:focus .place { fill: #30d158; text-decoration: underline; }
+.home { fill: #ffffff; }
+.home-ring { fill: none; stroke: #ffffff; opacity: 0.4; }
+
+/* One block per day. */
+.day { padding: 0; margin-block: var(--space-3); }
+.day summary { display: flex; align-items: center; gap: var(--space-3); min-block-size: 44px; padding: var(--space-3) var(--space-4); cursor: pointer; }
+.day summary::before { content: "\25B8"; color: var(--muted); }
+[dir="rtl"] .day summary::before { content: "\25C2"; }
+.day[open] summary::before { content: "\25BE"; }
+.daytag { background: var(--accent); color: var(--accent-text); border-radius: 999px; padding: 0 var(--space-3); font-size: 0.8125rem; font-weight: 800; letter-spacing: 0.05em; }
+.daycount { margin-inline-start: auto; color: var(--muted); font-size: 0.875rem; }
+
+.flight { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-4); border-block-start: 1px solid var(--border); font-size: 1rem; }
+.time { inline-size: 3.25rem; font-weight: 700; }
+.mark { display: inline-flex; align-items: center; justify-content: center; inline-size: 1.75rem; block-size: 1.75rem; border-radius: 50%; }
+.mark-outbound { background: var(--ok-bg); color: var(--ok-text); }
+.mark-return { background: var(--warn-bg); color: var(--warn-text); }
+.number { inline-size: 4rem; color: var(--muted); }
+.city { inline-size: 9rem; font-weight: 600; }
+.passengers { color: var(--muted); font-size: 0.875rem; }
+.flight .flight-actions { margin-inline-start: auto; margin-block-start: 0; }  /* ui.css gives a form in a card a top margin */
+/* Read by a screen reader, not shown. */
+.sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Narrow screens: a row and its buttons wrap. */
+@media (max-width: 70rem) {
+  .flight { flex-wrap: wrap; }
+  .flight .flight-actions { margin-inline-start: 0; flex-wrap: wrap; }
+}

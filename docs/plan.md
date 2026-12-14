@@ -334,6 +334,27 @@ The Langfuse trace of one job (the event is not recorded) shows: `choose` (one m
 
 ---
 
+**PR 22: what was built** (the demo page as an operations dashboard; `trips-service` only)
+
+| Part | What it is |
+|---|---|
+| Summary tiles | Flights today and tomorrow (by the Israel date), cases waiting for the traveler (`OFFERED`), cases with an agent (`CONTACT`). The case counts cover all cases |
+| Route map | Inline SVG drawn by the server (`app/route_map.py`): Ben Gurion in the middle, each destination in its real direction, distance by square root. Destinations with flights today are green. Each one links to `/demo?q=<code>` |
+| Flights by day | Both directions in one list, sorted by time, one `<details>` block per day. Today and tomorrow are open; a search opens every day with a match |
+| Cases | Four columns: case, flight, status chip, offer link |
+| Search | A known airport code now matches only that airport (`BER` no longer also finds Bergamo) |
+| Unchanged | The three POST forms, the security header, the traveler pages, the emails, the database |
+
+**No longer on the demo page:** the booking, the offers, the notification texts, the hotel stay and reservation, and the hotel cost to Issta. They are still stored; no page shows them. So `GET /demo` no longer calls `suppliers-sim`. The "days to departure" column and its legend are gone too. This replaces the "demo page shows" notes of PR 5 and PR 21 above.
+
+**Honest limits**
+- Each direction still lists at most 200 flights, so with a large seed the last day can show fewer flights than exist. The tiles are counted separately.
+- After a button press the search is cleared and the later days are closed again.
+- The airport coordinates and the label positions on the map are typed by hand; a test checks the distances and that no labels overlap.
+- The new Hebrew texts are our own wording, marked for review.
+
+---
+
 ## What moved (order only, decisions unchanged)
 
 | Item | Was | Now |

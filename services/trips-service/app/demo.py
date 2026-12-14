@@ -1,4 +1,4 @@
-"""The demo page (step 5.5): GET /demo shows the flights and the cases, POST /demo/cancel cancels a flight.
+"""The demo page (step 5.5): GET /demo is the operations dashboard (flights by day, map, cases), POST /demo/cancel cancels a flight.
 
 WHO MAY USE IT. The page shows the offer tokens (they are secrets), so it is protected:
 - APP_ENV=local: open, because the service listens on 127.0.0.1 only (scripts/dev.sh passes --host 127.0.0.1).
@@ -21,8 +21,7 @@ import hmac
 import logging
 import re
 import uuid
-from datetime import date, datetime, timedelta
-from decimal import Decimal
+from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 from urllib.parse import parse_qs
 
@@ -35,11 +34,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from app.agent import get_agent_client
 from app.config import get_settings
 from app.feed import flight_number as normalize_flight_number
-from app.hotel import LONG_PAST
 from app.internal import get_now
-from app import texts
-from app.messages import format_money, format_nis, format_time
+from app import route_map, texts
+from app.messages import ISRAEL
 from app.pages import PAGE_HEADERS, TOKEN_SHAPE, Page, parse_id_field, read_form, render_page
+from app.route_map import CITY_NAMES
 from app.texts import lang_of, page_url
 from app.timers import retry_choices, run_timers
 from app.webhooks import get_db
@@ -93,25 +92,25 @@ FLIGHTS_QUERY = """
 SCENARIO_FLIGHT = {"outbound": "9001", "return": "9004"}  # first in its group
 LEG_LABELS = {"outbound": "Outbound flight", "return": "Return flight"}  # shown on every row
 CASES_QUERY = """
-    SELECT c.id, c.status, c.booking_id, c.token, f.flight_number
+    SELECT c.id, c.status, c.token, f.flight_number
     FROM case_ c
     JOIN disruption d ON d.id = c.disruption_id
     JOIN flight f ON f.id = d.flight_id
     ORDER BY c.id DESC
     LIMIT %s
 """
-OFFERS_QUERY = """
-    SELECT o.case_id, o.kind, f.flight_number, o.hold_id, o.refund_amount, o.compensation_amount, o.hotel
-    FROM offer o
-    LEFT JOIN flight f ON f.id = o.flight_id
-    WHERE o.case_id = ANY(%s)
-    ORDER BY o.id
+# The color of a status chip (ui.css). The status word is always written, so the color only helps.
+STATUS_CHIPS = {"OFFERED": "chip-warn", "CONTACT": "chip-danger", "DONE": "chip-ok"}
+# The tiles and the map: the flights of the same kind as the lists, today and tomorrow, counted by Israel date.
+DAY_COUNTS_QUERY = """
+    SELECT (f.scheduled_time AT TIME ZONE 'Asia/Jerusalem')::date, f.airport_code, COUNT(DISTINCT f.id)
+    FROM segment s
+    JOIN booking b ON b.id = s.booking_id
+    JOIN flight f ON f.id = s.flight_id
+    WHERE s.status = 'confirmed' AND b.status = 'ACTIVE' AND f.scheduled_time > %s AND f.scheduled_time < %s
+    GROUP BY 1, 2
 """
-NOTIFICATIONS_QUERY = "SELECT case_id, body FROM notification WHERE case_id = ANY(%s) ORDER BY id"
-STAYS_QUERY = """
-    SELECT booking_id, check_in, check_out, nightly_price, free_cancel_until, cancelled
-    FROM hotel_stay WHERE booking_id = ANY(%s)
-"""
+STATUS_COUNTS_QUERY = "SELECT status, COUNT(*) FROM case_ GROUP BY status"  # all cases, not only the listed ones
 
 
 @lru_cache
@@ -126,23 +125,6 @@ def get_demo_client() -> httpx2.Client:
     )
 
 
-def _days_text(scheduled: datetime, now: datetime) -> str:
-    # Days to departure, rounded DOWN to one decimal, with whole-number arithmetic: 13.99 days shows as 13.9,
-    # never as 14.0 (14 days or more is a different notice band). One tenth of a day is 8,640 seconds.
-    tenths = int((scheduled - now).total_seconds() // 8640)
-    return f"{tenths // 10}.{tenths % 10}"
-
-
-def _offer_text(kind, flight_number, hold_id, refund, compensation, hotel) -> str:
-    if kind == "REFUND":
-        text = f"REFUND {format_nis(refund)}, compensation {format_money(compensation)}"
-    else:
-        text = f"ALTERNATIVE {flight_number}, hold {hold_id}, compensation {format_money(compensation)}"
-    if hotel is not None:  # the demo page is the only place that shows what the hotel costs Issta
-        text += f", hotel cost to Issta {format_nis(Decimal(hotel['cost']))}"
-    return text
-
-
 def _link(token: str | None, base_url: str) -> str | None:
     # Only a token of the right shape becomes a link. The start of the link is the setting, never the request.
     if token is None or not TOKEN_SHAPE.fullmatch(token):
@@ -151,45 +133,20 @@ def _link(token: str | None, base_url: str) -> str | None:
 
 
 MAX_SEARCH = 40  # characters: a longer search matches nothing
-# The English and the Hebrew name of each airport code the flights use (the 24 codes of the weekly table, WAW included).
-# Used only by the search field: a code without a name still matches by its code.
-CITY_NAMES: dict[str, tuple[str, str]] = {
-    "ATH": ("Athens", "אתונה"),
-    "BER": ("Berlin", "ברלין"),
-    "BGY": ("Milan Bergamo", "מילאנו ברגמו"),
-    "BRI": ("Bari", "בארי"),
-    "BUD": ("Budapest", "בודפשט"),
-    "BUS": ("Batumi", "בטומי"),
-    "FCO": ("Rome", "רומא"),
-    "GNB": ("Grenoble", "גרנובל"),
-    "GYD": ("Baku", "באקו"),
-    "JFK": ("New York", "ניו יורק"),
-    "LCA": ("Larnaca", "לרנקה"),
-    "LTN": ("London Luton", "לונדון לוטון"),
-    "MAD": ("Madrid", "מדריד"),
-    "MUC": ("Munich", "מינכן"),
-    "MXP": ("Milan Malpensa", "מילאנו מלפנסה"),
-    "OTP": ("Bucharest", "בוקרשט"),
-    "PFO": ("Paphos", "פפוס"),
-    "PRG": ("Prague", "פראג"),
-    "SOF": ("Sofia", "סופיה"),
-    "TBS": ("Tbilisi", "טביליסי"),
-    "VIT": ("Vitoria", "ויטוריה"),
-    "VRN": ("Verona", "ורונה"),
-    "WAW": ("Warsaw", "ורשה"),
-    "ZNZ": ("Zanzibar", "זנזיבר"),
-}
 
 
 def parse_search(text: str) -> tuple[list[str], list[str]]:
     """What a search text looks for: (flight numbers, airport codes). Both lists empty = nothing matches.
 
     A flight number is matched with or without the airline code and space ("6H 890", "6H890", "890"). Three letters
-    are an airport code. Any text is also matched inside a city name, in English or Hebrew, ignoring case. A text
-    longer than MAX_SEARCH matches nothing (the page never scans for a long text)."""
+    are an airport code: a code we know matches only that airport (the map links to it, and "BER" is also inside
+    "Bergamo"). Any other text is matched inside a city name, in English or Hebrew, ignoring case. A text longer than
+    MAX_SEARCH matches nothing (the page never scans for a long text)."""
     text = text.strip()
     if not text or len(text) > MAX_SEARCH:
         return [], []
+    if text.upper() in CITY_NAMES:
+        return [], [text.upper()]
     numbers: list[str] = []
     try:
         numbers.append(normalize_flight_number(text))
@@ -227,84 +184,80 @@ def list_flights(
         {
             "leg": leg,
             "leg_label": texts.t("demo.leg." + leg, lang),
-            "show_leg": leg == "return",  # the return rows say which leg they are
             "id": flight_id,
             "flight_number": number,
             "direction": direction,
             "airport_code": airport,
             "scheduled_time": scheduled,
-            "route": texts.route(direction, airport, lang),
-            "departs": format_time(scheduled),
-            "days": _days_text(scheduled, now),
             "passengers": passengers,
         }
         for flight_id, number, direction, airport, scheduled, passengers in rows
     ]
 
 
-def _dates(check_in, check_out) -> str:
-    return f"{check_in:%d-%m} to {check_out:%d-%m}"
-
-
-def _stay_text(check_in, check_out, nightly, free_until, cancelled) -> str:
-    # The stored deadline is the original check-in (free) or about a year before it (non-refundable). A move
-    # changes check_in by days, so the gap to the CURRENT check-in tells the two apart: under half a year is free.
-    gap = check_in - free_until
-    policy = "free cancellation" if gap < LONG_PAST / 2 else "non-refundable"
-    text = f"{_dates(check_in, check_out)}, {format_nis(nightly)} a night, {policy}"
-    return f"{text} (cancelled)" if cancelled else text
-
-
-def reservation_texts(client: httpx2.Client, booking_ids: list[int]) -> dict[int, list[str]] | None:
-    """booking id -> what suppliers-sim has now. None when it cannot be asked: the page still works."""
-    try:
-        response = client.get("/hotel-reservations", params={"booking_id": booking_ids})
-        if response.status_code != 200:
-            return None
-        return {
-            r["booking_id"]: [
-                f"Booked as {_dates(date.fromisoformat(r['original_check_in']), date.fromisoformat(r['original_check_out']))}",
-                f"Now {r['status']} {_dates(date.fromisoformat(r['check_in']), date.fromisoformat(r['check_out']))}"
-                + (", late arrival" if r["late_arrival"] else ""),
-            ]
-            for r in response.json()
+def group_by_day(flights: list[dict], now: datetime, lang: str = "en", searching: bool = False) -> list[dict]:
+    """Both directions as one list in time order, split by the date in Israel. Today and tomorrow are open; while
+    searching every day is open, because a day is listed only when it has a match."""
+    today = now.astimezone(ISRAEL).date()
+    by_date: dict[date, list[dict]] = {}
+    for flight in sorted(flights, key=lambda f: (f["scheduled_time"], f["flight_number"])):
+        local = flight["scheduled_time"].astimezone(ISRAEL)
+        row = {
+            **flight,
+            "time": local.strftime("%H:%M"),
+            "city": route_map.city_name(flight["airport_code"], lang),
+            "passengers_text": texts.passengers_count(flight["passengers"], lang),
         }
-    except (httpx2.HTTPError, ValueError, KeyError, TypeError):
-        return None
+        by_date.setdefault(local.date(), []).append(row)
+    days = []
+    for day, rows in by_date.items():
+        ahead = (day - today).days
+        tag = {0: "demo.today", 1: "demo.tomorrow"}.get(ahead)
+        days.append(
+            {
+                "tag": texts.t(tag, lang) if tag else None,
+                "title": texts.day_title(day, lang),
+                "count_text": texts.flights_count(len(rows), lang),
+                "open": searching or ahead <= 1,
+                "flights": rows,
+            }
+        )
+    return days
 
 
-def add_reservations(cases: list[dict], client: httpx2.Client) -> None:
-    """Runs after the database read: no transaction is open during the call."""
-    booking_ids = sorted({case["booking_id"] for case in cases if case["has_stay"]})
-    if not booking_ids:
-        return
-    found = reservation_texts(client, booking_ids)
-    for case in cases:
-        if case["has_stay"]:
-            case["hotel"] += ["Reservation not available"] if found is None else found.get(case["booking_id"], [])
+def load_summary(conn: psycopg.Connection, now: datetime) -> dict:
+    """The numbers of the tiles and the map. They have their own queries: the row limit of the lists and the search
+    never change them."""
+    today = now.astimezone(ISRAEL).date()
+    end = datetime.combine(today + timedelta(days=2), time.min, tzinfo=ISRAEL)  # midnight after tomorrow
+    today_by_airport: dict[str, int] = {}
+    tomorrow = 0
+    for day, airport, count in conn.execute(DAY_COUNTS_QUERY, (now, end)).fetchall():
+        if day == today:
+            today_by_airport[airport] = count
+        else:
+            tomorrow += count
+    statuses = dict(conn.execute(STATUS_COUNTS_QUERY).fetchall())
+    return {
+        "flights_today": sum(today_by_airport.values()),
+        "flights_tomorrow": tomorrow,
+        "waiting": statuses.get("OFFERED", 0),
+        "with_agent": statuses.get("CONTACT", 0),
+        "today_by_airport": today_by_airport,
+    }
 
 
 def load_demo(conn: psycopg.Connection, now: datetime, lang: str = "en", q: str = "") -> dict:
     """Everything the page shows, read in ONE short read-only transaction (the connection must be idle).
-    q is the search text: the two flight tables are filtered by it; the cases are never filtered."""
+    q is the search text: only the flight list is filtered by it; the tiles, the map and the cases are not."""
     conn.read_only = True
     text = q.strip()
     search = parse_search(text) if text else None
     try:
         flights = list_flights(conn, now, lang=lang, search=search)
-        return_flights = list_flights(conn, now, "return", lang, search)
+        flights += list_flights(conn, now, "return", lang, search)
+        summary = load_summary(conn, now)
         case_rows = conn.execute(CASES_QUERY, (MAX_ROWS,)).fetchall()
-        ids = [row[0] for row in case_rows]
-        offers: dict[int, list[str]] = {}
-        for case_id, *rest in conn.execute(OFFERS_QUERY, (ids,)).fetchall():
-            offers.setdefault(case_id, []).append(_offer_text(*rest))
-        notifications: dict[int, list[str]] = {}
-        for case_id, body in conn.execute(NOTIFICATIONS_QUERY, (ids,)).fetchall():
-            notifications.setdefault(case_id, []).append(body)
-        stays = {
-            booking_id: _stay_text(*rest)
-            for booking_id, *rest in conn.execute(STAYS_QUERY, ([row[2] for row in case_rows],)).fetchall()
-        }
     finally:
         conn.rollback()  # ends the read; nothing was written
     base_url = get_settings().public_base_url
@@ -312,19 +265,22 @@ def load_demo(conn: psycopg.Connection, now: datetime, lang: str = "en", q: str 
         {
             "id": case_id,
             "status": status,
-            "booking_id": booking_id,
+            "chip": STATUS_CHIPS.get(status, ""),
             "flight_number": flight_number,
-            "offers": offers.get(case_id, []),
-            "notifications": notifications.get(case_id, []),
             "link": _link(token, base_url),
-            "has_stay": booking_id in stays,
-            "hotel": [f"Stay {stays[booking_id]}"] if booking_id in stays else ["flight only"],
         }
-        for case_id, status, booking_id, token, flight_number in case_rows
+        for case_id, status, token, flight_number in case_rows
+    ]
+    tiles = [
+        (summary["flights_today"], texts.t("demo.tile.today", lang)),
+        (summary["flights_tomorrow"], texts.t("demo.tile.tomorrow", lang)),
+        (summary["waiting"], texts.t("demo.tile.waiting", lang)),
+        (summary["with_agent"], texts.t("demo.tile.agent", lang)),
     ]
     return {
-        "flights": flights,
-        "return_flights": return_flights,
+        "days": group_by_day(flights, now, lang, searching=search is not None),
+        "tiles": tiles,
+        "map": route_map.build_map(summary["today_by_airport"], lang),
         "cases": cases,
         "time_changes": {minutes: texts.t(f"demo.time.{minutes}", lang) for minutes in TIME_CHANGES},
         "timer_shifts": {minutes: texts.t(f"demo.timer.{minutes}", lang) for minutes in TIMER_SHIFTS},
@@ -392,14 +348,12 @@ def demo_page(
     request: Request,
     conn: psycopg.Connection = Depends(get_db),
     now: datetime = Depends(get_now),
-    client: httpx2.Client = Depends(get_demo_client),
 ):
     refused = check_demo_access(request)
     if refused is not None:
         return refused
     lang = lang_of(request.query_params.get("lang"))
     context = load_demo(conn, now, lang, request.query_params.get("q", ""))
-    add_reservations(context["cases"], client)
     context["switch"] = True  # the page has a link to the other language (base.html)
     return render_page(Page(200, "demo.html", context), lang)
 

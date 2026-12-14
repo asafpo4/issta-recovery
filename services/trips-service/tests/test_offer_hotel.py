@@ -101,12 +101,12 @@ def test_the_page_after_the_choice_keeps_the_sentence(db, database_url, test_sch
     assert hotel_line(CANCELLED) in html and "777.00" not in html
 
 
-def test_the_demo_page_shows_the_cost_to_issta(db):
+def test_the_demo_page_does_not_show_the_cost_to_issta(db):
     store(db, alternative(LOST), refund(CANCELLED))
 
     (case,) = load_demo(db, NOW)["cases"]
 
-    assert all(offer.endswith("hotel cost to Issta 777.00 NIS") for offer in case["offers"])
+    assert "777.00" not in str(case)
 
 
 @pytest.mark.parametrize("bad", [{**LOST, "extra": 1}, {**LOST, "nights_lost": -1}, {**LOST, "cost": 600}])

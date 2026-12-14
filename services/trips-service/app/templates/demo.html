@@ -1,46 +1,22 @@
 {% extends "base.html" %}
-{# The demo page (presenter only). Shared design from ui.css: cards, buttons, chips, notices. The page keeps only its width. #}
+{# The demo page (presenter only): an operations dashboard. Shared design from ui.css, its own rules in demo.css, which
+   only this page includes, so the traveler pages do not change. #}
 {% block title %}{{ t("demo.title") }}{% endblock %}
-{% block style %}body { max-inline-size: 88rem; }{% endblock %}
-
-{# One table of flights. Every button sends the language (url), so the answer comes back in the same language.
-   All the buttons of a row have the same style: the cancel is not a primary button here. #}
-{% macro flights_table(rows, empty_key) %}
-<section class="card table-card">
-<div class="table-scroll">
-<table>
-  <tr><th>{{ t("demo.col.flight") }}</th><th>{{ t("demo.col.route") }}</th><th>{{ t("demo.col.departs") }}</th><th>{{ t("demo.col.days") }}</th><th>{{ t("demo.col.passengers") }}</th><th></th></tr>
-  {% for f in rows %}
-  <tr class="flight">
-    <td>{{ ltr(f.flight_number) }}{% if f.show_leg %}<br><small>{{ f.leg_label }} ({{ t("demo.leg.return_note") }})</small>{% endif %}</td>
-    <td>{{ f.route }}</td>
-    <td>{{ ltr(f.departs) }}</td>
-    <td class="days">{{ ltr(f.days) }}</td>
-    <td class="passengers">{{ ltr(f.passengers) }}</td>
-    <td>
-      <form method="post" action="{{ url("/demo/cancel") }}" class="button-row flight-actions">
-        {% if form_token %}<input type="hidden" name="form_token" value="{{ form_token }}">{% endif %}
-        <input type="hidden" name="flight_id" value="{{ f.id }}">
-        <button type="submit">{{ t("demo.cancel") }}</button>
-        {% for minutes, label in time_changes.items() %}
-        <button type="submit" formaction="{{ url("/demo/delay") }}" name="minutes" value="{{ minutes }}">{{ label }}</button>
-        {% endfor %}
-      </form>
-    </td>
-  </tr>
-  {% else %}
-  <tr><td colspan="6">{{ t(empty_key) }}</td></tr>
-  {% endfor %}
-</table>
-</div>
-</section>
-{% endmacro %}
+{% block style %}{% include "demo.css" %}{% endblock %}
 
 {% block body %}
 <header class="hero">
 <h1>{{ t("demo.title") }}{% if local %}{{ t("demo.local_only") }}{% endif %}</h1>
 <p class="muted">{{ t("demo.subtitle") }}</p>
 </header>
+
+<div class="tiles">
+  {% for number, label in tiles %}
+  <div class="tile"><strong class="tile-number">{{ number }}</strong><span class="muted">{{ label }}</span></div>
+  {% endfor %}
+</div>
+
+{% include "_route_map.html" %}
 
 {# The search: a GET form to this page. A GET form drops the query of its action, so Hebrew sends lang as a field. #}
 <form method="get" action="{{ url("/demo") }}" class="search" role="search">
@@ -51,12 +27,51 @@
 </form>
 {% if searching %}<p><a href="{{ url("/demo") }}">{{ t("demo.search.all") }}</a></p>{% endif %}
 
-<h2>{{ t("demo.outbound_heading") }}</h2>
-{{ flights_table(flights, "demo.search.none" if searching else "demo.no_flights") }}
+{# One block per day. Every button sends the language (url), so the answer comes back in the same language. #}
+{% for day in days %}
+<details class="card table-card day"{% if day.open %} open{% endif %}>
+  <summary>{% if day.tag %}<span class="daytag">{{ day.tag }}</span>{% endif %}<strong>{{ day.title }}</strong><span class="daycount">{{ day.count_text }}</span></summary>
+  {% for f in day.flights %}
+  <div class="flight">
+    <span class="time">{{ ltr(f.time) }}</span>
+    <span class="mark mark-{{ f.leg }}"><span aria-hidden="true">{{ "↗" if f.leg == "outbound" else "↘" }}</span><span class="sr-only">{{ f.leg_label }}</span></span>
+    <span class="number">{{ ltr(f.flight_number) }}</span>
+    <span class="city">{{ f.city }}</span>
+    <span class="passengers">{{ f.passengers_text }}</span>
+    <form method="post" action="{{ url("/demo/cancel") }}" class="button-row flight-actions">
+      {% if form_token %}<input type="hidden" name="form_token" value="{{ form_token }}">{% endif %}
+      <input type="hidden" name="flight_id" value="{{ f.id }}">
+      <button type="submit">{{ t("demo.cancel") }}</button>
+      {% for minutes, label in time_changes.items() %}
+      <button type="submit" formaction="{{ url("/demo/delay") }}" name="minutes" value="{{ minutes }}">{{ label }}</button>
+      {% endfor %}
+    </form>
+  </div>
+  {% endfor %}
+</details>
+{% else %}
+<section class="card">{{ t("demo.search.none" if searching else "demo.no_flights") }}</section>
+{% endfor %}
+<p class="muted after-tables">{{ t("demo.times_note") }}<br>{{ t("demo.left") }}</p>
 
-<h2>{{ t("demo.return_heading") }}</h2>
-{{ flights_table(return_flights, "demo.search.none" if searching else "demo.no_return_flights") }}
-<p class="muted after-tables">{{ t("demo.bands") }} {{ t("demo.rounding") }}<br>{{ t("demo.left") }}</p>
+<h2>{{ t("demo.cases_heading") }}</h2>
+<section class="card table-card">
+<div class="table-scroll">
+<table class="cases">
+  <tr><th>{{ t("demo.col.case") }}</th><th>{{ t("demo.col.flight") }}</th><th>{{ t("demo.col.status") }}</th><th>{{ t("demo.col.link") }}</th></tr>
+  {% for c in cases %}
+  <tr class="case">
+    <td class="case-id">{{ c.id }}</td>
+    <td>{{ ltr(c.flight_number) }}</td>
+    <td><span class="chip{% if c.chip %} {{ c.chip }}{% endif %}">{{ c.status }}</span></td>
+    <td>{% if c.link %}<a href="{{ url(c.link) }}">{{ t("demo.open_offer") }}</a>{% endif %}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="4">{{ t("demo.no_cases") }}</td></tr>
+  {% endfor %}
+</table>
+</div>
+</section>
 
 <h2>{{ t("demo.timers_heading") }}</h2>
 <form method="post" action="{{ url("/demo/timers") }}" class="button-row timers-row">
@@ -66,27 +81,4 @@
   {% endfor %}
 </form>
 <p class="muted">{{ t("demo.timers_note_local") if local else t("demo.timers_note") }}{% if not local %}<br>{{ t("demo.timers_supplier") }}{% endif %}</p>
-
-<h2>{{ t("demo.cases_heading") }}</h2>
-{% if lang == "he" %}<p class="muted">{{ t("demo.notes_english") }}</p>{% endif %}
-<section class="card table-card">
-<div class="table-scroll">
-<table>
-  <tr><th>{{ t("demo.col.case") }}</th><th>{{ t("demo.col.status") }}</th><th>{{ t("demo.col.booking") }}</th><th>{{ t("demo.col.cancelled") }}</th><th>{{ t("demo.col.offers") }}</th><th>{{ t("demo.col.notification") }}</th><th>{{ t("demo.col.link") }}</th></tr>
-  {% for c in cases %}
-  <tr class="case">
-    <td class="case-id">{{ c.id }}</td>
-    <td>{{ c.status }}</td>
-    <td>{{ c.booking_id }}{% for line in c.hotel %}<br><small>{{ line }}</small>{% endfor %}</td>
-    <td>{{ ltr(c.flight_number) }}</td>
-    <td>{% for o in c.offers %}<span dir="ltr">{{ o }}</span><br>{% endfor %}</td>
-    <td>{% for n in c.notifications %}<pre dir="ltr">{{ n }}</pre>{% endfor %}</td>
-    <td>{% if c.link %}<a href="{{ url(c.link) }}">{{ t("demo.open_offer") }}</a>{% endif %}</td>
-  </tr>
-  {% else %}
-  <tr><td colspan="7">{{ t("demo.no_cases") }}</td></tr>
-  {% endfor %}
-</table>
-</div>
-</section>
 {% endblock %}
