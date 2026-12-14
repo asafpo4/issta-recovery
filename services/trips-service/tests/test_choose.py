@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from app.internal import get_now
 from app.main import app
 from app.webhooks import get_db
-from tests.helpers import add_case, add_offered_case, new_connection, running_server
+from tests.helpers import add_case, add_offered_case, new_connection, running_server, without_logo
 
 UTC = timezone.utc
 NOW = datetime(2026, 12, 5, 9, 0, tzinfo=UTC)
@@ -26,7 +26,7 @@ HEADERS = {
     "x-content-type-options": "nosniff",
     "x-robots-tag": "noindex",
 }
-CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"
+CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'"
 FORM = {"content-type": "application/x-www-form-urlencoded"}
 
 
@@ -304,7 +304,7 @@ def test_a_bad_offer_id_is_a_404_page_not_json(api, db, database_url, test_schem
 
 @pytest.mark.parametrize("token", ["abc", "a" * 44, "a" * 42 + "!", "A" * 43])
 def test_a_bad_or_unknown_token_is_a_404_page(api, db, token):
-    response = choose(api, token, 1)
+    response = without_logo(choose(api, token, 1))
     check_error_page(response, 404, token, "does not lead")
 
 

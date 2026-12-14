@@ -308,6 +308,30 @@ The Langfuse trace of one job (the event is not recorded) shows: `choose` (one m
 - A flight whose bookings all have cases stays uncovered by the repair (block 28, `M`).
 - The repair gives 1 to 2 emails per cancelled flight.
 
+**PR 21: what was built** (new look, demo search, HTML email; `trips-service` only)
+
+| Part | What it is |
+|---|---|
+| Look | One Apple-inspired style (`app/templates/ui.css`): the Issta green as the only accent, white cards, pill buttons, dark mode. The colors and layout are our own file: no Apple asset, font or blue |
+| Logo and footer | On every page. The logo is a `data:` URI, so the CSP got only `img-src data:`. The footer says "Course project demo" |
+| Polish after a design review | Compared with a public Apple `DESIGN.md`: centered page titles; the route leads each card and "Option 1" is a small label; neutral demo buttons; calmer tables; the language link in the top bar; a press effect on buttons; "Open offer page" stays on one line |
+| Demo search | `GET /demo?q=`: a flight number, an airport code, or an English or Hebrew city name. It filters both flight tables in SQL, before the 200-row limit. A text over 40 characters matches nothing |
+| HTML email | Each email has two parts: the stored body as plain text, and an HTML layout of the same lines, built at send time (`app/email_html.py`, `templates/email.html`, inline styles). The offer link becomes one button |
+| Inline logo | An attachment with a Content-ID, sent as `BASE64` |
+| Fallback | If SES rejects the HTML email, the plain text is sent once, and a warning has the error class only. Throttling and 5xx answers are not rejections: they are retried as before |
+| Preview | `scripts/preview_ui.py` also writes two sample emails to `preview/ui/` |
+
+**Design decisions and why**
+- **The stored text stays the record.** The HTML is built from it when the email is sent. So there is no database change, and proof of notice (FR5) does not change.
+- **A rejected logo must never stop an email.** Hence the plain-text fallback.
+- **The email texts were not shortened.** The plan had this step (D). The owner skipped it.
+
+**Honest limits**
+- A first real email arrived with a broken logo. The cause we infer: without an encoding, SES sends an attachment as 7-bit text, which damages a PNG. The fix (`BASE64`) was checked on 14-12-2026 with one real test email, sent once from the server outside the deploy: the logo displays. Runbook block 30 stays as the check after the deploy.
+- Emails are in English, and light mode only. Email programs differ: some may ignore the rounded button.
+- The demo search is cleared after Cancel or Delay.
+- The Hebrew city names and footer are our own wording, marked for review.
+
 ---
 
 ## What moved (order only, decisions unchanged)

@@ -15,6 +15,30 @@ import psycopg
 import uvicorn
 from psycopg import sql
 
+from app.pages import LOGO_DATA_URI
+
+# The one image of every page: the logo, an inline data: URI (base.html). Built from the same constant, so it
+# matches the page exactly.
+LOGO_TAG = f'<img class="logo" src="{LOGO_DATA_URI}" alt="Issta" width="200" height="50">'
+
+
+def strip_logo(html: str) -> str:
+    """The page text without the logo tag. Only that exact tag is removed: any other <img> still counts."""
+    return html.replace(LOGO_TAG, "")
+
+
+class _WithoutLogo:
+    """A response with the same status and headers, and a text without the logo tag."""
+
+    def __init__(self, response):
+        self.status_code = response.status_code
+        self.headers = response.headers
+        self.text = strip_logo(response.text)
+
+
+def without_logo(response):
+    return _WithoutLogo(response)
+
 
 @contextmanager
 def new_connection(database_url: str, schema: str) -> Iterator[psycopg.Connection]:

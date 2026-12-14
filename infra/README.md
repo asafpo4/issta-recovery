@@ -1552,6 +1552,29 @@ Start RAGFlow again (block 6.1) if you still work with it.
 
 **Known limit:** the links are plain `http`. The check of the explanation looks at its form, not at its meaning (see the plan, PR 20).
 
+## Block 30: check the HTML email and the logo (own, PR 21)
+
+**Purpose:** see that a real email has the new design and a working logo. **Creates:** nothing on AWS. **Cost:** cents. **Needs:** PR 21 merged and deployed, the instance running, and your demo access (block 15). Start RAGFlow too if you want the model text. *(own)*
+
+1. **Browser**: open `/demo` on the server. In the search field type a city or an airport code (for example `athens`). **Expected:** only the matching flights in both tables, and a "show all" link.
+2. Cancel a seeded flight that has no case yet (**not 9001**).
+3. Open the email "Issta: update about your trip". **Expected:**
+   - the Issta logo at the top, not a broken image;
+   - a large centered headline, a white card and one green button;
+   - the "About your rights" text in full;
+   - the "עברית (Hebrew)" link under the button, and "Course project demo" at the bottom.
+4. **Instance**:
+
+```bash
+sudo journalctl -u asaf-issta-trips --since "10 min ago" | grep "email of notification"
+```
+
+**Expected:** `email of notification <number>: SENT`, and no line with `HTML rejected`.
+
+**Fail:**
+- A line `HTML rejected (<class>), sending plain text`: the email arrived as plain text only. Write the error class. Do not change IAM before you know it.
+- A broken or missing logo with `SENT`: write which mail program you used.
+
 ## Results (PR 11)
 
 Fill in "pass" or "fail" and a short note. No addresses, IDs or keys.

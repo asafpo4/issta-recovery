@@ -6,6 +6,7 @@ email, it is never cached, it sends no Referer, and the access log never shows t
 The page is in English, or in Hebrew with ?lang=he (slice 1b-1). The language is in the query only: no cookie.
 """
 
+import base64
 import logging
 import re
 from dataclasses import dataclass, field
@@ -39,6 +40,10 @@ ENV = Environment(loader=FileSystemLoader(TEMPLATES_DIR), autoescape=True, undef
 # The shared CSS is our own file, read once. base.html puts it inline in every page: the CSP allows inline style
 # only, so a second file would need a new route and a new CSP.
 ENV.globals["ui_css"] = (TEMPLATES_DIR / "ui.css").read_text(encoding="utf-8")
+# The logo is put INTO the page as a data: URI (read once, like the CSS), so no second request is needed.
+# That is why the CSP below allows img-src data: and nothing else new.
+LOGO_DATA_URI = "data:image/png;base64," + base64.b64encode((TEMPLATES_DIR / "logo.png").read_bytes()).decode("ascii")
+ENV.globals["logo_src"] = LOGO_DATA_URI
 
 # secrets.token_urlsafe(32) gives exactly 43 characters from this alphabet. Anything else cannot be a token.
 TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -49,7 +54,7 @@ PAGE_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
     "X-Robots-Tag": "noindex",
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'",
 }
 
 # ONE statement, so the page sees one snapshot: the case, its booking, and every offer with its flight.

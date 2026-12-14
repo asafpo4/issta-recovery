@@ -128,7 +128,7 @@ def test_local_page_needs_no_password_and_has_no_form_token(api, flight_id):
     response = api.get("/demo")
     assert response.status_code == 200
     assert "form_token" not in response.text
-    assert "Demo (local only)" in response.text
+    assert "Issta Operations: Flight Disruptions (local only)" in response.text
 
 
 # ---------- the buttons ----------

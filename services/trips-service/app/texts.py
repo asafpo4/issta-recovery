@@ -204,7 +204,13 @@ TEXTS: dict[str, Text] = {
     ),
     # The demo page (slice 3): presenter only. Its English is the text the page always had (tests pin it).
     # The labels of demo.py are the constants there; each one has a key here, and a test checks they match.
-    "demo.title": Text("Demo", "הדגמה"),
+    # The title of the demo page, for Issta's operations team (not a demo-only label), and the line under it.
+    "demo.title": Text("Issta Operations: Flight Disruptions", "מוקד תפעול: שיבושי טיסות", review=True),
+    "demo.subtitle": Text(
+        "Demo: the buttons simulate a message from the airline.",
+        "הדגמה: הכפתורים מדמים הודעה מחברת התעופה.",
+        review=True,
+    ),
     "demo.local_only": Text(" (local only)", " (מקומי בלבד)"),
     "demo.outbound_heading": Text("Flights with active bookings: outbound", "טיסות עם הזמנות פעילות: הלוך"),
     "demo.return_heading": Text("Flights with active bookings: return", "טיסות עם הזמנות פעילות: חזור"),
@@ -262,6 +268,13 @@ TEXTS: dict[str, Text] = {
         "טקסטי ההודעות שלהלן הם המיילים השמורים באנגלית.",
     ),
     # The message pages of the demo (login, refusals, failed request).
+    # The footer of every page (slice A). Shown on the traveler pages too, so the demo is never mistaken for a real site.
+    "footer": Text("Course project demo", "הדגמה של פרויקט קורס", review=True),
+    # The search field of the demo page (slice B): one field for a flight number, an airport code or a city.
+    "demo.search.label": Text("Search by flight number, airport code or city", "חיפוש לפי מספר טיסה, קוד שדה תעופה או עיר", review=True),
+    "demo.search.button": Text("Search", "חיפוש", review=True),
+    "demo.search.all": Text("Show all flights", "הצגת כל הטיסות", review=True),
+    "demo.search.none": Text("No flight matches this search.", "אין טיסה שמתאימה לחיפוש.", review=True),
     "demo.not_here.title": Text("Page not found", "העמוד לא נמצא"),
     "demo.not_here.text": Text("There is nothing here.", "אין כאן דבר."),
     "demo.refused.title": Text("Refused", "הבקשה נדחתה"),

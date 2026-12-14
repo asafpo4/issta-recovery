@@ -1,10 +1,12 @@
 {% extends "base.html" %}
 {# The demo page (presenter only). Shared design from ui.css: cards, buttons, chips, notices. The page keeps only its width. #}
 {% block title %}{{ t("demo.title") }}{% endblock %}
-{% block style %}body { max-inline-size: 72rem; }{% endblock %}
+{% block style %}body { max-inline-size: 88rem; }{% endblock %}
 
-{# One table of flights. Every button sends the language (url), so the answer comes back in the same language. #}
+{# One table of flights. Every button sends the language (url), so the answer comes back in the same language.
+   All the buttons of a row have the same style: the cancel is not a primary button here. #}
 {% macro flights_table(rows, empty_key) %}
+<section class="card table-card">
 <div class="table-scroll">
 <table>
   <tr><th>{{ t("demo.col.flight") }}</th><th>{{ t("demo.col.route") }}</th><th>{{ t("demo.col.departs") }}</th><th>{{ t("demo.col.days") }}</th><th>{{ t("demo.col.passengers") }}</th><th></th></tr>
@@ -16,10 +18,10 @@
     <td class="days">{{ ltr(f.days) }}</td>
     <td class="passengers">{{ ltr(f.passengers) }}</td>
     <td>
-      <form method="post" action="{{ url("/demo/cancel") }}" class="button-row">
+      <form method="post" action="{{ url("/demo/cancel") }}" class="button-row flight-actions">
         {% if form_token %}<input type="hidden" name="form_token" value="{{ form_token }}">{% endif %}
         <input type="hidden" name="flight_id" value="{{ f.id }}">
-        <button type="submit" class="primary">{{ t("demo.cancel") }}</button>
+        <button type="submit">{{ t("demo.cancel") }}</button>
         {% for minutes, label in time_changes.items() %}
         <button type="submit" formaction="{{ url("/demo/delay") }}" name="minutes" value="{{ minutes }}">{{ label }}</button>
         {% endfor %}
@@ -31,22 +33,33 @@
   {% endfor %}
 </table>
 </div>
+</section>
 {% endmacro %}
 
 {% block body %}
 <header class="hero">
 <h1>{{ t("demo.title") }}{% if local %}{{ t("demo.local_only") }}{% endif %}</h1>
+<p class="muted">{{ t("demo.subtitle") }}</p>
 </header>
 
+{# The search: a GET form to this page. A GET form drops the query of its action, so Hebrew sends lang as a field. #}
+<form method="get" action="{{ url("/demo") }}" class="search" role="search">
+  {% if lang == "he" %}<input type="hidden" name="lang" value="he">{% endif %}
+  <label for="q">{{ t("demo.search.label") }}</label>
+  <input id="q" type="search" name="q" value="{{ q }}" maxlength="40">
+  <button type="submit">{{ t("demo.search.button") }}</button>
+</form>
+{% if searching %}<p><a href="{{ url("/demo") }}">{{ t("demo.search.all") }}</a></p>{% endif %}
+
 <h2>{{ t("demo.outbound_heading") }}</h2>
-{{ flights_table(flights, "demo.no_flights") }}
+{{ flights_table(flights, "demo.search.none" if searching else "demo.no_flights") }}
 
 <h2>{{ t("demo.return_heading") }}</h2>
-{{ flights_table(return_flights, "demo.no_return_flights") }}
-<p class="muted">{{ t("demo.bands") }} {{ t("demo.rounding") }}<br>{{ t("demo.left") }}</p>
+{{ flights_table(return_flights, "demo.search.none" if searching else "demo.no_return_flights") }}
+<p class="muted after-tables">{{ t("demo.bands") }} {{ t("demo.rounding") }}<br>{{ t("demo.left") }}</p>
 
 <h2>{{ t("demo.timers_heading") }}</h2>
-<form method="post" action="{{ url("/demo/timers") }}" class="button-row">
+<form method="post" action="{{ url("/demo/timers") }}" class="button-row timers-row">
   {% if form_token %}<input type="hidden" name="form_token" value="{{ form_token }}">{% endif %}
   {% for minutes, label in timer_shifts.items() %}
   <button type="submit" name="shift" value="{{ minutes }}">{{ label }}</button>
@@ -56,6 +69,7 @@
 
 <h2>{{ t("demo.cases_heading") }}</h2>
 {% if lang == "he" %}<p class="muted">{{ t("demo.notes_english") }}</p>{% endif %}
+<section class="card table-card">
 <div class="table-scroll">
 <table>
   <tr><th>{{ t("demo.col.case") }}</th><th>{{ t("demo.col.status") }}</th><th>{{ t("demo.col.booking") }}</th><th>{{ t("demo.col.cancelled") }}</th><th>{{ t("demo.col.offers") }}</th><th>{{ t("demo.col.notification") }}</th><th>{{ t("demo.col.link") }}</th></tr>
@@ -74,4 +88,5 @@
   {% endfor %}
 </table>
 </div>
+</section>
 {% endblock %}

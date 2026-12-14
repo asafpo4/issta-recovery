@@ -13,8 +13,13 @@
 </style>
 </head>
 <body>
-{# The language switch: a plain link, on the traveler pages only (they have a token). The demo pages have none. #}
+{# The logo is a data: URI (pages.py), so the CSP needs only img-src data:. White box: it keeps its colors in dark mode. #}
+<header class="brand">
+<img class="logo" src="{{ logo_src }}" alt="Issta" width="200" height="50">
+{# The language switch sits in the top bar, at the end side: a plain link, on the traveler pages only (they have a token). #}
 {% if switch_href %}<p class="switch"><a href="{{ switch_href }}">{{ t("switch") }}</a></p>{% endif %}
+</header>
 {% block body %}{% endblock %}
+<footer class="footer">{{ t("footer") }}</footer>
 </body>
 </html>

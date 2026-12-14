@@ -10,6 +10,9 @@ can lose an email, but cannot send it twice.
 
 The log has the notification id, the status and the error class. Never an address, a body, or the text of
 an exception (SES puts addresses in its error messages).
+
+Each email has two parts: the stored body as plain text, and an HTML layout of it with the logo inline. If SES
+rejects that, the plain text alone is sent once: a rejected logo must never stop an email.
 """
 
 import logging
@@ -21,6 +24,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError, ConnectTimeoutError, EndpointConnectionError, NoCredentialsError
 
 from app.config import Settings
+from app.email_html import LOGO_BYTES, LOGO_CID, build_html
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +36,19 @@ CLIENT_CONFIG = Config(retries={"total_max_attempts": 1}, connect_timeout=5, rea
 # The errors after which SES surely does not have the message: it answered with an error, or the request never
 # left. Anything else (a read timeout, a closed connection, an unknown error) may have been sent.
 NOT_SENT_ERRORS = (ClientError, EndpointConnectionError, ConnectTimeoutError, NoCredentialsError)
+
+# SES answered "not now", not "not this email": the next pass tries the same HTML email again.
+THROTTLING_CODES = {"Throttling", "ThrottlingException", "TooManyRequestsException"}
+
+LOGO_ATTACHMENT = {
+    "FileName": "logo.png",
+    "ContentType": "image/png",
+    "ContentDisposition": "INLINE",
+    "ContentId": LOGO_CID,
+    # Without this SES treats the bytes as 7-bit text, and the PNG arrives broken.
+    "ContentTransferEncoding": "BASE64",
+    "RawContent": LOGO_BYTES,
+}
 
 PENDING = """
     SELECT n.id FROM notification n
@@ -79,17 +96,37 @@ def _claim(
     return (body, row[0]) if send and row else None
 
 
-def _send(client: BaseClient, address: str, body: str) -> None:
+def _utf8(data: str) -> dict:
+    return {"Data": data, "Charset": "UTF-8"}
+
+
+def _send_simple(client: BaseClient, address: str, parts: dict, **extra) -> None:
+    """One SES call. parts is the body (Text, and maybe Html); extra holds the attachments."""
     client.send_email(
         FromEmailAddress=address,
         Destination={"ToAddresses": [address]},
-        Content={
-            "Simple": {
-                "Subject": {"Data": SUBJECT, "Charset": "UTF-8"},
-                "Body": {"Text": {"Data": body, "Charset": "UTF-8"}},
-            }
-        },
+        Content={"Simple": {"Subject": _utf8(SUBJECT), "Body": parts, **extra}},
     )
+
+
+def _is_temporary(error: ClientError) -> bool:
+    status = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
+    return status >= 500 or error.response.get("Error", {}).get("Code") in THROTTLING_CODES
+
+
+def _send(client: BaseClient, address: str, body: str, notification_id: int) -> None:
+    """The HTML email; the plain text alone when SES rejects the HTML one."""
+    text = _utf8(body)
+    try:
+        parts = {"Text": text, "Html": _utf8(build_html(body))}
+        _send_simple(client, address, parts, Attachments=[LOGO_ATTACHMENT])
+    except ClientError as exc:
+        if _is_temporary(exc):
+            raise
+        logger.warning(
+            "email of notification %s: HTML rejected (%s), sending plain text", notification_id, type(exc).__name__
+        )
+        _send_simple(client, address, {"Text": text})
 
 
 def _deliver_one(
@@ -101,7 +138,7 @@ def _deliver_one(
     body, attempt = claimed
     error = ""
     try:
-        _send(client, settings.ses_verified_to.strip(), body)
+        _send(client, settings.ses_verified_to.strip(), body, notification_id)
         status = "SENT"
     except Exception as exc:
         retry = isinstance(exc, NOT_SENT_ERRORS) and attempt < MAX_ATTEMPTS

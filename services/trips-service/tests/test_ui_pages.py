@@ -39,6 +39,12 @@ def test_every_sample_page_is_there(pages):
 @pytest.mark.parametrize("needle", ["http://", "https://", "<script", "<link", "<img", "@import", "url("])
 def test_no_page_loads_anything_from_outside(pages, needle):
     for name, html in pages.items():
+        if needle == "<img":
+            # The logo is the only image, and it is inline: every <img> must have a src that is a PNG data: URI.
+            for tag in re.findall(r"<img\b[^>]*>", html, flags=re.IGNORECASE):
+                src = re.search(r'\ssrc="([^"]*)"', tag)
+                assert src and src.group(1).startswith("data:image/png;base64,"), f"{name} has an image that is not inline"
+            continue
         assert needle not in html.lower(), f"{name} contains {needle}"
 
 
@@ -79,7 +85,7 @@ def test_the_page_headers_are_the_same_as_before_this_pr():
         "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",
         "X-Robots-Tag": "noindex",
-        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'",
     }
 
 
