@@ -13,7 +13,7 @@ from app.internal import get_now
 from app.main import app
 from app.pages import HideOfferToken, build_page
 from app.webhooks import get_db
-from tests.helpers import add_offered_case, new_connection, running_server
+from tests.helpers import add_offered_case, new_connection, running_server, without_logo
 
 UTC = timezone.utc
 NOW = datetime(2026, 12, 5, 9, 0, tzinfo=UTC)
@@ -25,7 +25,7 @@ HEADERS = {
     "x-content-type-options": "nosniff",
     "x-robots-tag": "noindex",
 }
-CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"
+CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'"
 
 
 @pytest.fixture
@@ -74,7 +74,7 @@ def test_unknown_token_is_404_html_without_the_token(api, db):
 
 @pytest.mark.parametrize("token", ["abc", "a" * 44, "a" * 42 + "!", "a" * 42 + ".", "a" * 42 + "é"])
 def test_a_token_with_the_wrong_shape_is_404_html_without_the_token(api, db, token):
-    response = api.get(f"/offers/{token}")
+    response = without_logo(api.get(f"/offers/{token}"))
     assert response.status_code == 404
     assert response.headers["content-type"].startswith("text/html")
     assert token not in response.text

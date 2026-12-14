@@ -12,7 +12,7 @@ import pytest
 from app import texts
 from app.pages import PAGE_HEADERS, render
 from app.texts import TEXTS, time_left
-from tests.helpers import add_offered_case
+from tests.helpers import add_offered_case, strip_logo, without_logo
 from tests.test_pages import LATER, NOW, UTC, alt, api  # noqa: F401
 from tests.test_ical import unfold
 
@@ -94,7 +94,7 @@ def test_the_headers_are_the_page_headers_plus_the_calendar_type(api, db):
 
 @pytest.mark.parametrize("token", ["abc", "a" * 44, "a" * 42 + "!", "B" * 43])
 def test_a_bad_or_unknown_token_gives_the_404_page(api, db, token):
-    response = ics(api, token)
+    response = without_logo(ics(api, token))
     assert response.status_code == 404 and token not in response.text
     assert response.headers["content-type"].startswith("text/html")
     assert response.headers["content-security-policy"] == PAGE_HEADERS["Content-Security-Policy"]
@@ -277,6 +277,7 @@ def test_the_new_pages_load_nothing_from_outside_and_are_balanced(api, db, lang)
     pages = [api.get(f"/offers/{case.token}{suffix}").text, api.get(f"/offers/{two.token}{suffix}").text,
              api.get(f"/offers/{two.token}/confirm?offer={two.offer_ids[0]}" + (f"&lang={lang}" if lang else "")).text]
     for html in pages:
+        html = strip_logo(html)
         for needle in ("http://", "https://", "<script", "<link", "<img", "@import", "url("):
             assert needle not in html
         assert html.startswith("<!doctype html>") and html.rstrip().endswith("</html>")

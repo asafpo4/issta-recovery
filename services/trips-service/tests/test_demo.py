@@ -20,6 +20,7 @@ from app.internal import get_now
 from app.main import app
 from app.webhooks import get_db
 from tests.helpers import (
+    strip_logo,
     add_booking_on_flight,
     add_case,
     add_flight_with_booking,
@@ -220,7 +221,7 @@ def test_the_days_are_never_negative(api, db):
 
 
 def test_the_page_says_that_flights_that_left_are_not_shown(api):
-    html = api.get("/demo").text
+    html = strip_logo(api.get("/demo").text)
     assert "Flights that already left are not shown." in html
     assert "M2" not in html
 

@@ -226,7 +226,8 @@ def demo_samples(lang: str = "en") -> dict[str, tuple[str, dict]]:
     time_changes = {minutes: texts.t(f"demo.time.{minutes}", lang) for minutes in (180, 360, 540, -360)}
     timer_shifts = {minutes: texts.t(f"demo.timer.{minutes}", lang) for minutes in (0, 11, 1500)}
     context = {"flights": [outbound], "return_flights": [returns], "cases": [case], "time_changes": time_changes,
-               "timer_shifts": timer_shifts, "local": True, "form_token": None, "switch": True}
+               "timer_shifts": timer_shifts, "local": True, "form_token": None, "switch": True,
+               "q": "", "searching": False}
     return {"demo": ("demo.html", context)}
 
 

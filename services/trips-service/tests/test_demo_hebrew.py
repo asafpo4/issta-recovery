@@ -16,7 +16,7 @@ from app import texts
 from app.demo import LEG_LABELS, TIME_CHANGES, TIMER_SHIFTS
 from app.messages import route_text
 from app.pages import PAGE_HEADERS
-from tests.helpers import FakeAgent, add_flight_with_booking, add_offered_case
+from tests.helpers import FakeAgent, add_flight_with_booking, add_offered_case, strip_logo
 from tests.test_demo import FORM, NOW, api, suppliers  # noqa: F401  (the page tests' fixtures)
 from tests.test_demo_key import KEY, basic, set_aws
 
@@ -70,7 +70,7 @@ def test_the_hebrew_page_has_the_same_headers(api, flight):
 
 
 def test_the_hebrew_page_loads_nothing_from_outside(api, flight):
-    html = api.get("/demo?lang=he").text
+    html = strip_logo(api.get("/demo?lang=he").text)
     for needle in NEEDLES:
         assert needle not in html
 
@@ -233,7 +233,7 @@ def test_the_preview_writes_the_demo_page_in_both_languages(preview, tmp_path):
     for lang in ("en", "he"):
         written = preview.render_demo(tmp_path, lang)
         assert [path.name for path in written] == [f"demo-{lang}.html"]
-        html = written[0].read_text(encoding="utf-8")
+        html = strip_logo(written[0].read_text(encoding="utf-8"))
         assert f'lang="{lang}"' in html
         for needle in NEEDLES:
             assert needle not in html

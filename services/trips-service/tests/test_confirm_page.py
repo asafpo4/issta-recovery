@@ -13,7 +13,7 @@ import pytest
 
 from app.pages import PAGE_HEADERS, render
 from app.texts import TEXTS, t
-from tests.helpers import add_offered_case
+from tests.helpers import add_offered_case, strip_logo, without_logo
 from tests.test_pages import CSP, HEADERS, NOW, TABLES, alt, api, check_page_headers  # noqa: F401
 
 SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "preview_ui.py"
@@ -38,12 +38,14 @@ def snapshot(db) -> list:
 
 def confirm(api, token, offer, lang=None):
     url = f"/offers/{token}/confirm?offer={offer}" + (f"&lang={lang}" if lang else "")
-    return api.get(url, follow_redirects=False)
+    # Without the logo tag, like choose() below: the two pages are compared, and both have the same logo.
+    return without_logo(api.get(url, follow_redirects=False))
 
 
 def choose(api, token, offer, lang=None):
     url = f"/offers/{token}/choose" + (f"?lang={lang}" if lang else "")
-    return api.post(url, data={"offer_id": str(offer)}, follow_redirects=False)
+    # Without the logo tag: the page is compared with the confirm page, and both have the same logo.
+    return without_logo(api.post(url, data={"offer_id": str(offer)}, follow_redirects=False))
 
 
 def same_refusal(api, db, token, offer, lang=None):
@@ -115,7 +117,7 @@ def test_a_contact_case_can_confirm_the_refund(api, db):
 
 @pytest.mark.parametrize("token", ["abc", "a" * 44, "a" * 42 + "!", "a" * 42 + "é"])
 def test_a_bad_token_shape_is_refused_like_the_post(api, db, token):
-    got = confirm(api, token, 1)
+    got = without_logo(confirm(api, token, 1))
     assert got.status_code == 404 and token not in got.text
     assert got.text == choose(api, token, 1).text
 
@@ -272,7 +274,7 @@ def test_the_new_texts_exist_in_both_languages():
 def test_the_page_has_no_external_resource_or_script(api, db):
     case = standard(db)
     for lang in (None, "he"):
-        html = confirm(api, case.token, case.offer_ids[0], lang).text
+        html = strip_logo(confirm(api, case.token, case.offer_ids[0], lang).text)
         assert not re.search(r"<script|<link|<img|<iframe|https?://|src=", html, re.I)
 
 

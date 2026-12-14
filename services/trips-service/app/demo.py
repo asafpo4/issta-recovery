@@ -19,6 +19,7 @@ import base64
 import hashlib
 import hmac
 import logging
+import re
 import uuid
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -33,6 +34,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.agent import get_agent_client
 from app.config import get_settings
+from app.feed import flight_number as normalize_flight_number
 from app.hotel import LONG_PAST
 from app.internal import get_now
 from app import texts
@@ -83,6 +85,7 @@ FLIGHTS_QUERY = """
     JOIN booking b ON b.id = s.booking_id
     JOIN flight f ON f.id = s.flight_id
     WHERE s.leg = %s AND s.status = 'confirmed' AND b.status = 'ACTIVE' AND f.scheduled_time > %s
+      AND (%s OR f.flight_number = ANY(%s) OR f.airport_code = ANY(%s))
     GROUP BY f.id
     ORDER BY (f.flight_number = %s) DESC, f.scheduled_time, f.flight_number
     LIMIT %s
@@ -147,10 +150,79 @@ def _link(token: str | None, base_url: str) -> str | None:
     return f"{base_url.rstrip('/')}/offers/{token}"
 
 
-def list_flights(conn: psycopg.Connection, now: datetime, leg: str = "outbound", lang: str = "en") -> list[dict]:
+MAX_SEARCH = 40  # characters: a longer search matches nothing
+# The English and the Hebrew name of each airport code the flights use (the 24 codes of the weekly table, WAW included).
+# Used only by the search field: a code without a name still matches by its code.
+CITY_NAMES: dict[str, tuple[str, str]] = {
+    "ATH": ("Athens", "אתונה"),
+    "BER": ("Berlin", "ברלין"),
+    "BGY": ("Milan Bergamo", "מילאנו ברגמו"),
+    "BRI": ("Bari", "בארי"),
+    "BUD": ("Budapest", "בודפשט"),
+    "BUS": ("Batumi", "בטומי"),
+    "FCO": ("Rome", "רומא"),
+    "GNB": ("Grenoble", "גרנובל"),
+    "GYD": ("Baku", "באקו"),
+    "JFK": ("New York", "ניו יורק"),
+    "LCA": ("Larnaca", "לרנקה"),
+    "LTN": ("London Luton", "לונדון לוטון"),
+    "MAD": ("Madrid", "מדריד"),
+    "MUC": ("Munich", "מינכן"),
+    "MXP": ("Milan Malpensa", "מילאנו מלפנסה"),
+    "OTP": ("Bucharest", "בוקרשט"),
+    "PFO": ("Paphos", "פפוס"),
+    "PRG": ("Prague", "פראג"),
+    "SOF": ("Sofia", "סופיה"),
+    "TBS": ("Tbilisi", "טביליסי"),
+    "VIT": ("Vitoria", "ויטוריה"),
+    "VRN": ("Verona", "ורונה"),
+    "WAW": ("Warsaw", "ורשה"),
+    "ZNZ": ("Zanzibar", "זנזיבר"),
+}
+
+
+def parse_search(text: str) -> tuple[list[str], list[str]]:
+    """What a search text looks for: (flight numbers, airport codes). Both lists empty = nothing matches.
+
+    A flight number is matched with or without the airline code and space ("6H 890", "6H890", "890"). Three letters
+    are an airport code. Any text is also matched inside a city name, in English or Hebrew, ignoring case. A text
+    longer than MAX_SEARCH matches nothing (the page never scans for a long text)."""
+    text = text.strip()
+    if not text or len(text) > MAX_SEARCH:
+        return [], []
+    numbers: list[str] = []
+    try:
+        numbers.append(normalize_flight_number(text))
+    except ValueError:
+        pass  # not a number: the text is a code or a city
+    codes: list[str] = []
+    if re.fullmatch(r"[A-Za-z]{3}", text):
+        codes.append(text.upper())
+    folded = text.casefold()
+    for code, (english, hebrew) in CITY_NAMES.items():
+        if (folded in english.casefold() or folded in hebrew.casefold()) and code not in codes:
+            codes.append(code)
+    return numbers, codes
+
+
+def list_flights(
+    conn: psycopg.Connection,
+    now: datetime,
+    leg: str = "outbound",
+    lang: str = "en",
+    search: tuple[list[str], list[str]] | None = None,
+) -> list[dict]:
     """One group of the page: the flights with a booking on this leg. leg is "outbound" or "return" (our own
-    constant, never a value from a request). lang is the page's language: the labels and the route follow it."""
-    rows = conn.execute(FLIGHTS_QUERY, (leg, now, SCENARIO_FLIGHT[leg], MAX_ROWS)).fetchall()
+    constant, never a value from a request). lang is the page's language: the labels and the route follow it.
+
+    search = None: every flight. search = (numbers, codes) from parse_search: only the matching flights. The filter
+    is in SQL, before the row limit, so a flight that matches is never cut off by the limit."""
+    search_all = search is None
+    numbers, codes = search or ([], [])
+    rows = conn.execute(
+        FLIGHTS_QUERY,
+        (leg, now, search_all, numbers, codes, SCENARIO_FLIGHT[leg], MAX_ROWS),
+    ).fetchall()
     return [
         {
             "leg": leg,
@@ -212,12 +284,15 @@ def add_reservations(cases: list[dict], client: httpx2.Client) -> None:
             case["hotel"] += ["Reservation not available"] if found is None else found.get(case["booking_id"], [])
 
 
-def load_demo(conn: psycopg.Connection, now: datetime, lang: str = "en") -> dict:
-    """Everything the page shows, read in ONE short read-only transaction (the connection must be idle)."""
+def load_demo(conn: psycopg.Connection, now: datetime, lang: str = "en", q: str = "") -> dict:
+    """Everything the page shows, read in ONE short read-only transaction (the connection must be idle).
+    q is the search text: the two flight tables are filtered by it; the cases are never filtered."""
     conn.read_only = True
+    text = q.strip()
+    search = parse_search(text) if text else None
     try:
-        flights = list_flights(conn, now, lang=lang)
-        return_flights = list_flights(conn, now, "return", lang)
+        flights = list_flights(conn, now, lang=lang, search=search)
+        return_flights = list_flights(conn, now, "return", lang, search)
         case_rows = conn.execute(CASES_QUERY, (MAX_ROWS,)).fetchall()
         ids = [row[0] for row in case_rows]
         offers: dict[int, list[str]] = {}
@@ -256,6 +331,8 @@ def load_demo(conn: psycopg.Connection, now: datetime, lang: str = "en") -> dict
         "local": _is_local(),
         "form_token": form_token(),
         "lang": lang,
+        "q": text[:MAX_SEARCH],  # what the search box shows again (the search itself used the whole text)
+        "searching": search is not None,
     }
 
 
@@ -321,7 +398,7 @@ def demo_page(
     if refused is not None:
         return refused
     lang = lang_of(request.query_params.get("lang"))
-    context = load_demo(conn, now, lang)
+    context = load_demo(conn, now, lang, request.query_params.get("q", ""))
     add_reservations(context["cases"], client)
     context["switch"] = True  # the page has a link to the other language (base.html)
     return render_page(Page(200, "demo.html", context), lang)

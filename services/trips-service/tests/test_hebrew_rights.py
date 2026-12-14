@@ -15,7 +15,7 @@ import pytest
 from app.feed import DELAY_5H
 from app.messages import DELAY_5H_RIGHTS, KEEP_FLIGHT
 from app.texts import TEXTS, Situation, rights_text, t
-from tests.helpers import add_offered_case
+from tests.helpers import add_offered_case, strip_logo
 from tests.test_pages import alt, api  # noqa: F401  (the page tests' client fixture and alternative builder)
 
 LAW_FILE = Path(__file__).resolve().parents[2] / "agent-service" / "app" / "law.py"
@@ -181,7 +181,7 @@ def test_the_preview_writes_every_situation_in_hebrew_without_anything_external(
     written = module.render_rights(tmp_path, "he")
     assert len(written) == 9  # eight situations and a delay
     for path in written:
-        html = path.read_text(encoding="utf-8")
+        html = strip_logo(path.read_text(encoding="utf-8"))
         assert HEADING in html and "Stored explanation" not in html and "About your rights" not in html, path.name
         for needle in ("http://", "https://", "<script", "<link", "<img", "@import", "url("):
             assert needle not in html.lower(), (path.name, needle)

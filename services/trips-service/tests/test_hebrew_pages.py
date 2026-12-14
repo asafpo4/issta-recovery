@@ -14,7 +14,7 @@ import pytest
 
 from app.pages import NOT_FOUND, PAGE_HEADERS, HideOfferToken, render
 from app.texts import t
-from tests.helpers import add_offered_case
+from tests.helpers import add_offered_case, strip_logo
 from tests.test_pages import alt, api  # noqa: F401  (the page tests' client fixture and alternative builder)
 
 SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "preview_ui.py"
@@ -157,7 +157,8 @@ def test_the_hebrew_samples_have_no_english_money_and_some_shekel(preview, tmp_p
 def test_no_hebrew_page_loads_anything_from_outside(preview, tmp_path, needle):
     preview.render_all(tmp_path, "he")
     for path in tmp_path.glob("*-he.html"):
-        assert needle not in path.read_text(encoding="utf-8").lower(), path.name
+        html = strip_logo(path.read_text(encoding="utf-8"))
+        assert needle not in html.lower(), path.name
 
 
 def test_the_headers_of_a_hebrew_page_are_unchanged(api, db):
