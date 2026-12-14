@@ -15,17 +15,20 @@ import sys
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "services" / "trips-service"))  # so `app` is importable from the repo root
 
 from app import texts  # noqa: E402
+from app.email_html import build_html  # noqa: E402
 from app.messages import DELAY_5H_RIGHTS, KEEP_FLIGHT, format_time  # noqa: E402
-from app.messages import format_time  # noqa: E402
+from app.messages import confirmation_text_alternative, notification_text, with_hebrew_link  # noqa: E402
 from app.pages import (  # noqa: E402
     ALREADY_CHOSE_OTHER,
     EXPIRED,
     HOLD_ENDED,
+    LOGO_DATA_URI,
     NOT_FOUND,
     UNAVAILABLE,
     render,
@@ -243,6 +246,33 @@ def render_demo(out_dir: Path, lang: str = "en") -> list[Path]:
     return written
 
 
+def email_samples() -> dict[str, str]:
+    """name -> the text body of a notification, made by the same functions that write the stored ones."""
+    departs, held = NOW + timedelta(hours=30), NOW + timedelta(hours=4)
+    alternative = SimpleNamespace(
+        flight_number="6H 801", direction="D", airport_code="ATH", scheduled_time=departs,
+        compensation_amount=Decimal("1200"), half_compensation=False, expires_at=held, hotel=None,
+    )
+    refund = SimpleNamespace(refund_amount=Decimal("3060"), compensation_amount=Decimal("1200"), hotel=None)
+    link = f"https://example.invalid/offers/{TOKEN}"
+    offers = with_hebrew_link(notification_text([alternative], refund, link, RIGHTS), link)
+    confirmed = confirmation_text_alternative("6H 801", "D", "ATH", departs, Decimal("1200"))
+    return {"email-offers": offers, "email-confirmation": confirmed}
+
+
+def render_email(out_dir: Path) -> list[Path]:
+    """Write email-<name>-en.html: the HTML part of an email. Emails are in English only. The logo is a data: URI
+    here, because a browser has no attachment to show."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name, body in email_samples().items():
+        path = out_dir / f"{name}-en.html"
+        path.write_text(build_html(body, logo_src=LOGO_DATA_URI), encoding="utf-8")
+        written.append(path)
+    return written
+
+
 def render_all(out_dir: Path, lang: str = "en") -> list[Path]:
     """Write <name>-<lang>.html for every sample, in `lang`. Returns the written paths."""
     out_dir = Path(out_dir)
@@ -276,6 +306,8 @@ def main() -> None:
     for lang in ("en", "he") if args.lang == "both" else (args.lang,):
         for path in [*render_all(Path(args.out), lang), *render_rights(Path(args.out), lang), *render_hints(Path(args.out), lang), *render_demo(Path(args.out), lang)]:
             print(path)
+    for path in render_email(Path(args.out)):
+        print(path)
 
 
 if __name__ == "__main__":

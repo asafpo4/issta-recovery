@@ -24,6 +24,7 @@ from app import email
 from app import main as main_module
 from app.config import Settings, get_settings
 from app.db import connect, init_schema
+from app.email_html import build_html
 from tests.helpers import add_case, new_connection
 
 ADDRESS = "traveler@example.com"
@@ -235,7 +236,11 @@ def test_the_verified_traveler_gets_the_stored_text(db):
             "Content": {
                 "Simple": {
                     "Subject": {"Data": "Issta: update about your trip", "Charset": "UTF-8"},
-                    "Body": {"Text": {"Data": SECRET_BODY, "Charset": "UTF-8"}},
+                    "Body": {
+                        "Text": {"Data": SECRET_BODY, "Charset": "UTF-8"},
+                        "Html": {"Data": build_html(SECRET_BODY), "Charset": "UTF-8"},
+                    },
+                    "Attachments": [email.LOGO_ATTACHMENT],
                 }
             },
         }
