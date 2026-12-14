@@ -1,4 +1,4 @@
-"""Invented hotel stays, their reservations at suppliers-sim, and how the demo page shows them."""
+"""Invented hotel stays, their reservations at suppliers-sim, and that the demo page does not show them."""
 
 import json
 from datetime import date, datetime
@@ -178,28 +178,12 @@ def case_with_stay(db) -> int:
     return booking_id
 
 
-def test_the_demo_shows_the_stay_and_the_reservation_before_and_now(db, page):
+def test_the_demo_shows_no_hotel_line_and_asks_suppliers_sim_nothing(db, page):
     booking_id = case_with_stay(db)
     supplier = Supplier(lambda r: httpx2.Response(200, json=[{"booking_id": booking_id, **RESERVATION}]))
 
     html = page(supplier)
 
-    assert "20-12 to 25-12, 600.00 NIS a night, non-refundable" in html
-    assert "Booked as 20-12 to 25-12" in html
-    assert "Now BOOKED 21-12 to 25-12, late arrival" in html
-    assert supplier.requests[0].url.params.get_list("booking_id") == [str(booking_id)]
-
-
-@pytest.mark.parametrize("response", [httpx2.Response(500), httpx2.Response(200, text="no json")])
-def test_the_demo_still_works_when_suppliers_sim_fails(db, page, response):
-    case_with_stay(db)
-
-    assert "Reservation not available" in page(Supplier(lambda r: response))
-
-
-def test_the_demo_says_flight_only_and_asks_nothing(db, page):
-    add_case(db)
-    supplier = Supplier()
-
-    assert "flight only" in page(supplier)
+    for gone in ("20-12 to 25-12", "Booked as", "Now BOOKED", "flight only", "Reservation not available"):
+        assert gone not in html, gone
     assert supplier.requests == []

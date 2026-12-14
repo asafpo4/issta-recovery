@@ -9,7 +9,7 @@ review=True marks a Hebrew sentence that talks about law, money rights or compen
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import NamedTuple
 
@@ -212,30 +212,31 @@ TEXTS: dict[str, Text] = {
         review=True,
     ),
     "demo.local_only": Text(" (local only)", " (מקומי בלבד)"),
-    "demo.outbound_heading": Text("Flights with active bookings: outbound", "טיסות עם הזמנות פעילות: הלוך"),
-    "demo.return_heading": Text("Flights with active bookings: return", "טיסות עם הזמנות פעילות: חזור"),
-    "demo.col.flight": Text("Flight", "טיסה"),
-    "demo.col.route": Text("Route", "מסלול"),
-    "demo.col.departs": Text("Departs (Israel time)", "יציאה (שעון ישראל)"),
-    "demo.col.days": Text("Days to departure", "ימים עד היציאה"),
-    "demo.col.passengers": Text("Passengers", "נוסעים"),
     "demo.no_flights": Text("No flights.", "אין טיסות."),
-    "demo.no_return_flights": Text("No return flights.", "אין טיסות חזור."),
+    # The dashboard: the day headers, the rows, the tiles and the map.
+    "demo.today": Text("TODAY", "היום", review=True),
+    "demo.tomorrow": Text("TOMORROW", "מחר", review=True),
+    "demo.count.one": Text("1 flight", "טיסה אחת", review=True),
+    "demo.count.many": Text("{n} flights", "{n} טיסות", review=True),
+    "demo.passengers.one": Text("1 passenger", "נוסע אחד", review=True),
+    "demo.passengers.many": Text("{n} passengers", "{n} נוסעים", review=True),
+    "demo.times_note": Text(
+        "Times are Israel time. ↗ departure from Ben Gurion, ↘ arrival at Ben Gurion.",
+        "השעות לפי שעון ישראל. ↗ יציאה מנתב״ג, ↘ נחיתה בנתב״ג.",
+        review=True,
+    ),
+    "demo.tile.today": Text("flights today", "טיסות היום", review=True),
+    "demo.tile.tomorrow": Text("flights tomorrow", "טיסות מחר", review=True),
+    "demo.tile.waiting": Text("waiting for the traveler", "ממתינים לנוסע", review=True),
+    "demo.tile.agent": Text("with an agent", "בטיפול נציג", review=True),
+    "demo.map.label": Text("Routes from Ben Gurion", "מסלולים מנתב״ג", review=True),
     "demo.cancel": Text("Cancel", "ביטול"),
     "demo.leg.outbound": Text("Outbound flight", "טיסת הלוך"),
     "demo.leg.return": Text("Return flight", "טיסת חזור"),
-    "demo.leg.return_note": Text("Return leg of a round trip", "רגל חזור של נסיעה הלוך ושוב"),
     "demo.time.180": Text("Delay 3h", "עיכוב של 3 שעות"),
     "demo.time.360": Text("Delay 6h", "עיכוב של 6 שעות"),
     "demo.time.540": Text("Delay 9h", "עיכוב של 9 שעות"),
     "demo.time.-360": Text("Advance 6h", "הקדמה של 6 שעות"),
-    "demo.bands": Text(
-        "Notice bands, by days to departure: 14.0 or more, 7.0 to under 14.0, under 7.0.",
-        "סוגי ההתראה לפי הימים עד היציאה: 14.0 ומעלה, מ-7.0 ועד פחות מ-14.0, פחות מ-7.0.",
-    ),
-    "demo.rounding": Text(
-        "The shown days are rounded down to one decimal.", "הימים המוצגים מעוגלים כלפי מטה לעשירית."
-    ),
     "demo.left": Text("Flights that already left are not shown.", "טיסות שכבר יצאו אינן מוצגות."),
     "demo.timers_heading": Text("Timers", "טיימרים"),
     "demo.timer.0": Text("Run timers now", "הרצת הטיימרים עכשיו"),
@@ -255,18 +256,11 @@ TEXTS: dict[str, Text] = {
     ),
     "demo.cases_heading": Text("Cases", "תיקים"),
     "demo.col.case": Text("Case", "תיק"),
+    "demo.col.flight": Text("Flight", "טיסה"),
     "demo.col.status": Text("Status", "סטטוס"),
-    "demo.col.booking": Text("Booking", "הזמנה"),
-    "demo.col.cancelled": Text("Cancelled flight", "הטיסה שבוטלה"),
-    "demo.col.offers": Text("Offers", "הצעות"),
-    "demo.col.notification": Text("Notification", "הודעה"),
     "demo.col.link": Text("Link", "קישור"),
     "demo.open_offer": Text("Open offer page", "פתיחת עמוד ההצעה"),
     "demo.no_cases": Text("No cases.", "אין תיקים."),
-    "demo.notes_english": Text(
-        "The notification texts below are the stored English emails.",
-        "טקסטי ההודעות שלהלן הם המיילים השמורים באנגלית.",
-    ),
     # The message pages of the demo (login, refusals, failed request).
     # The footer of every page (slice A). Shown on the traveler pages too, so the demo is never mistaken for a real site.
     "footer": Text("Course project demo", "הדגמה של פרויקט קורס", review=True),
@@ -323,6 +317,33 @@ def ltr(value, lang: str):
     if lang != "he":
         return value
     return Markup("<bdi>{}</bdi>").format(value)
+
+
+# The day and month names of the dashboard's day headers, Monday and January first (no system locale is used).
+WEEKDAYS = (
+    ("Monday", "יום שני"), ("Tuesday", "יום שלישי"), ("Wednesday", "יום רביעי"), ("Thursday", "יום חמישי"),
+    ("Friday", "יום שישי"), ("Saturday", "שבת"), ("Sunday", "יום ראשון"),
+)
+MONTHS = (
+    ("January", "ינואר"), ("February", "פברואר"), ("March", "מרץ"), ("April", "אפריל"), ("May", "מאי"),
+    ("June", "יוני"), ("July", "יולי"), ("August", "אוגוסט"), ("September", "ספטמבר"), ("October", "אוקטובר"),
+    ("November", "נובמבר"), ("December", "דצמבר"),
+)
+
+
+def day_title(day: date, lang: str) -> str:
+    """'Monday, 14 December' or 'יום שני, 14 בדצמבר'."""
+    index = 1 if lang == "he" else 0
+    weekday, month = WEEKDAYS[day.weekday()][index], MONTHS[day.month - 1][index]
+    return f"{weekday}, {day.day} ב{month}" if lang == "he" else f"{weekday}, {day.day} {month}"
+
+
+def flights_count(count: int, lang: str) -> str:
+    return t("demo.count.one", lang) if count == 1 else t("demo.count.many", lang, n=count)
+
+
+def passengers_count(count: int, lang: str) -> str:
+    return t("demo.passengers.one", lang) if count == 1 else t("demo.passengers.many", lang, n=count)
 
 
 def page_url(path: str, lang: str) -> str:

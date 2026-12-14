@@ -1411,7 +1411,7 @@ These steps need one offer email on your verified address. Start a cancellation 
 4. **Press a choice button** (any card). **Expected:** the confirm page, "Review your choice", with the chosen card and one Confirm button. Nothing is saved yet: the choice is only read. Reloading this page is safe.
 5. **Press Confirm only if you want to make the choice.** It cannot be undone. **Expected:** the confirmed page, with "Add to calendar" and the progress strip at Confirmed.
 6. **Download the calendar file** with "Add to calendar". **Expected:** a file that ends in `.ics`, one event at the time of the chosen flight. Open it in a text editor: there is no name and no email in it.
-7. **Demo page in Hebrew**: the demo page of the server (the same address as in the demo steps above), with `/demo?lang=he` after it. **Expected:** the demo page in Hebrew, with the same design. The notifications in its list stay English.
+7. **Demo page in Hebrew**: the demo page of the server (the same address as in the demo steps above), with `/demo?lang=he` after it. **Expected:** the demo page in Hebrew, with the same design: the four summary tiles, the route map (not mirrored), the flights by day with Hebrew dates, and the cases table. The case status words stay English.
 
 **Fail:** a page with no style (plain text), a Hebrew page that reads from left to right, a link that drops the language, or a name or an email in the calendar file. Write the step number and what you saw.
 

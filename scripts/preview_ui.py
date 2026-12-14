@@ -23,6 +23,7 @@ sys.path.insert(0, str(REPO / "services" / "trips-service"))  # so `app` is impo
 from app import texts  # noqa: E402
 from app.email_html import build_html  # noqa: E402
 from app.messages import DELAY_5H_RIGHTS, KEEP_FLIGHT, format_time  # noqa: E402
+from app.demo import group_by_day  # noqa: E402
 from app.messages import confirmation_text_alternative, notification_text, with_hebrew_link  # noqa: E402
 from app.pages import (  # noqa: E402
     ALREADY_CHOSE_OTHER,
@@ -33,6 +34,7 @@ from app.pages import (  # noqa: E402
     UNAVAILABLE,
     render,
 )
+from app.route_map import build_map  # noqa: E402
 
 DEFAULT_OUT = REPO / "preview" / "ui"
 # A fixed moment, so two runs give the same files.
@@ -215,23 +217,33 @@ def render_hints(out_dir: Path, lang: str = "en") -> list[Path]:
 
 
 def demo_samples(lang: str = "en") -> dict[str, tuple[str, dict]]:
-    """Slice 3: the demo page from fixed data (what demo.load_demo gives the template). No database: the labels and
-    routes come from texts.py, the same as the server. The link is relative here, so no external address is shown."""
-    outbound = {"id": 1, "leg": "outbound", "leg_label": texts.t("demo.leg.outbound", lang), "show_leg": False,
-                "flight_number": "6H 801", "route": texts.route("D", "ATH", lang),
-                "departs": format_time(NOW + timedelta(days=3)), "days": "3.0", "passengers": 4}
-    returns = {**outbound, "id": 2, "leg": "return", "leg_label": texts.t("demo.leg.return", lang), "show_leg": True,
-               "flight_number": "6H 802", "route": texts.route("A", "ATH", lang), "days": "7.5"}
-    case = {"id": 7, "status": "OFFERED", "booking_id": 3, "flight_number": "6H 801",
-            "offers": ["ALTERNATIVE 6H 805, hold 11, compensation 1,200.00 NIS"],
-            "notifications": ["Your flight was cancelled. Choose here: /offers/" + TOKEN],
-            "link": f"/offers/{TOKEN}", "hotel": ["flight only"]}
-    time_changes = {minutes: texts.t(f"demo.time.{minutes}", lang) for minutes in (180, 360, 540, -360)}
-    timer_shifts = {minutes: texts.t(f"demo.timer.{minutes}", lang) for minutes in (0, 11, 1500)}
-    context = {"flights": [outbound], "return_flights": [returns], "cases": [case], "time_changes": time_changes,
-               "timer_shifts": timer_shifts, "local": True, "form_token": None, "switch": True,
-               "q": "", "searching": False}
-    return {"demo": ("demo.html", context)}
+    """The demo page from fixed data (what demo.load_demo gives the template). No
+    database: the days, the map, the labels and the routes come from the server's own functions. The link is relative
+    here, so no external address is shown."""
+    # (number, airport, leg, days ahead, hours after NOW, passengers)
+    table = [("569", "ATH", "outbound", 0, 4, 6), ("886", "BUS", "return", 0, 6, 4), ("583", "LCA", "outbound", 0, 8, 9),
+             ("561", "ATH", "outbound", 0, 9, 7), ("347", "FCO", "outbound", 0, 10, 8), ("201", "PRG", "return", 0, 11, 2),
+             ("301", "BUD", "outbound", 0, 11, 3), ("411", "LTN", "outbound", 0, 12, 1), ("565", "ATH", "outbound", 1, 1, 5),
+             ("584", "LCA", "return", 1, 6, 4), ("775", "BER", "outbound", 1, 8, 2), ("990", "BGY", "outbound", 2, 3, 3),
+             ("562", "ATH", "return", 3, 5, 6)]
+    flights = [{"id": int(number), "flight_number": number, "airport_code": airport, "leg": leg,
+                "leg_label": texts.t("demo.leg." + leg, lang), "direction": "D" if leg == "outbound" else "A",
+                "scheduled_time": NOW + timedelta(days=days, hours=hours), "passengers": passengers}
+               for number, airport, leg, days, hours, passengers in table]
+    today = {}
+    for number, airport, leg, days, hours, passengers in table:
+        if days == 0:
+            today[airport] = today.get(airport, 0) + 1
+    cases = [{"id": 62, "status": "OFFERED", "chip": "chip-warn", "flight_number": "566", "link": f"/offers/{TOKEN}"},
+             {"id": 61, "status": "CONTACT", "chip": "chip-danger", "flight_number": "566", "link": None},
+             {"id": 60, "status": "DONE", "chip": "chip-ok", "flight_number": "884", "link": f"/offers/{TOKEN}"}]
+    tiles = [(8, texts.t("demo.tile.today", lang)), (3, texts.t("demo.tile.tomorrow", lang)),
+             (1, texts.t("demo.tile.waiting", lang)), (1, texts.t("demo.tile.agent", lang))]
+    base = {"days": group_by_day(flights, NOW, lang), "tiles": tiles, "map": build_map(today, lang), "cases": cases,
+            "time_changes": {minutes: texts.t(f"demo.time.{minutes}", lang) for minutes in (180, 360, 540, -360)},
+            "timer_shifts": {minutes: texts.t(f"demo.timer.{minutes}", lang) for minutes in (0, 11, 1500)},
+            "local": True, "form_token": None, "switch": True, "q": "", "searching": False}
+    return {"demo": ("demo.html", base)}
 
 
 def render_demo(out_dir: Path, lang: str = "en") -> list[Path]:

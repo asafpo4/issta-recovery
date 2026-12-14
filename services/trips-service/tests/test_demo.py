@@ -102,10 +102,6 @@ def set_aws(monkeypatch):
     get_settings.cache_clear()
 
 
-def days_cells(html: str) -> list[str]:
-    return re.findall(r'class="days">([^<]*)<', html)
-
-
 def flight_ids(html: str) -> list[int]:
     return [int(v) for v in re.findall(r'name="flight_id" value="(\d+)"', html)]
 
@@ -147,37 +143,20 @@ def test_a_get_on_the_cancel_path_is_405(api):
     assert api.get("/demo/cancel").status_code == 405
 
 
-# ---------- the flights table ----------
+# ---------- the flights list ----------
 
 
-def test_the_table_shows_the_flight_with_its_days_and_passengers(api, db):
+def test_the_list_shows_the_flight_with_its_time_and_passengers(api, db):
     flight_id = add_flight_with_booking(db, flight_number="6H123", **in_days(10))
     add_booking_on_flight(db, flight_id=flight_id)  # a second booking of 2 passengers: 4 in all
     html = api.get("/demo").text
     assert "6H123" in html
-    assert "Ben Gurion to TLV" in html
-    assert "2026-12-15 11:00" in html  # 09:00 UTC is 11:00 in Israel (UTC+2 in December)
-    assert days_cells(html) == ["10.0"]
-    assert re.search(r'class="passengers">4<', html)
+    assert '<span class="city">TLV</span>' in html
+    assert "Tuesday, 15 December" in html
+    assert '<span class="time">11:00</span>' in html  # 09:00 UTC is 11:00 in Israel (UTC+2 in December)
+    assert '<span class="passengers">4 passengers</span>' in html
     assert flight_ids(html) == [flight_id]
     assert 'action="/demo/cancel"' in html and "Cancel" in html
-
-
-@pytest.mark.parametrize(
-    ("delta", "shown"),
-    [
-        (timedelta(days=14), "14.0"),
-        (timedelta(days=14) - timedelta(minutes=1), "13.9"),  # rounded down: never 14.0 before 14 days
-        (timedelta(days=7), "7.0"),
-        (timedelta(days=7) - timedelta(seconds=1), "6.9"),
-        (timedelta(days=3, hours=5), "3.2"),
-        (timedelta(hours=1), "0.0"),
-        (timedelta(seconds=1), "0.0"),
-    ],
-)
-def test_days_are_rounded_down_to_one_decimal(api, db, delta, shown):
-    add_flight_with_booking(db, scheduled_time=NOW + delta)
-    assert days_cells(api.get("/demo").text) == [shown]
 
 
 def test_only_active_confirmed_outbound_flights_are_listed(api, db):
@@ -213,22 +192,10 @@ def test_a_flight_that_already_left_is_not_listed(api, db):
         assert hidden not in html
 
 
-def test_the_days_are_never_negative(api, db):
-    for hours in (-50, -1, 0, 1, 30, 400):
-        add_flight_with_booking(db, flight_number=f"6H{hours + 100}", scheduled_time=NOW + timedelta(hours=hours))
-    cells = days_cells(api.get("/demo").text)
-    assert cells and all(not cell.startswith("-") and float(cell) >= 0 for cell in cells)
-
-
 def test_the_page_says_that_flights_that_left_are_not_shown(api):
     html = strip_logo(api.get("/demo").text)
     assert "Flights that already left are not shown." in html
     assert "M2" not in html
-
-
-def test_the_page_has_the_notice_legend(api):
-    html = api.get("/demo").text
-    assert "14.0 or more" in html and "7.0 to under 14.0" in html and "under 7.0" in html
 
 
 def test_201_flights_show_the_200_nearest(api, db):
@@ -358,7 +325,7 @@ def add_notification(db, case_id, body):
     db.commit()
 
 
-def test_the_cases_table_shows_the_case_its_offers_and_its_notification(api, db):
+def test_the_cases_table_shows_the_case_its_flight_status_and_link_only(api, db):
     alt = {
         "flight_number": "6H900",
         "scheduled_time": NOW + timedelta(days=4),
@@ -370,11 +337,10 @@ def test_the_cases_table_shows_the_case_its_offers_and_its_notification(api, db)
     add_notification(db, case.case_id, "Your flight was cancelled.\nChoose here: LINK")
     html = api.get("/demo").text
     assert re.search(rf'class="case-id">{case.case_id}<', html)
-    assert "OFFERED" in html
-    assert "6H900" in html and "hold 17" in html
-    assert "1,530.00 NIS" in html and "3,060.00 NIS" in html and "none owed" in html
-    assert "Your flight was cancelled." in html and "Choose here: LINK" in html
+    assert "OFFERED" in html and "6H123" in html
     assert f'href="http://127.0.0.1:8000/offers/{TOKEN}"' in html
+    for gone in ("6H900", "hold 17", "1,530.00 NIS", "3,060.00 NIS", "Your flight was cancelled.", "Choose here: LINK"):
+        assert gone not in html, gone
 
 
 def test_the_link_is_built_from_public_base_url(api, db, monkeypatch):
@@ -420,11 +386,14 @@ def test_hostile_text_is_escaped_in_both_tables(api, db):
     }
     case = add_offered_case(db, token=TOKEN, alternatives=(alt,), cancelled_flight_number="<b>x</b>")
     add_notification(db, case.case_id, "<script>steal()</script> & \"quoted\"")
+    db.execute("UPDATE flight SET airport_code = '<i>' WHERE flight_number = %s", (hostile,))
+    db.commit()
     html = api.get("/demo").text
-    for raw in ("<script>", "<img src=x", "<b>x</b>"):
+    for raw in ("<script>", "<img src=x", "<b>x</b>", "<i>", "steal()"):
         assert raw not in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
-    assert "&lt;script&gt;steal()&lt;/script&gt; &amp; &#34;quoted&#34;" in html
+    assert "&lt;b&gt;x&lt;/b&gt;" in html  # the flight number of the case
+    assert "&lt;i&gt;" in html  # an airport code without a city name
 
 
 def test_the_page_writes_nothing(api, db):

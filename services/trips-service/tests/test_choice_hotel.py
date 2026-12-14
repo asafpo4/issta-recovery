@@ -8,7 +8,6 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from app.choice import finish_choice
-from app.demo import load_demo
 from app.messages import expired_text, failed_choice_text, failed_delay_choice_text, hotel_line, expired_delay_text
 from app.pages import build_page, render_page
 from app.timers import retry_choices
@@ -222,15 +221,6 @@ def test_the_page_after_a_failed_hotel_change_asks_to_contact(db, database_url, 
         html = render_page(build_page(conn, case.token, LATER)).body.decode()
 
     assert HOTEL_CONTACT in html and "Hotel:" not in html
-
-
-def test_the_demo_shows_a_cancelled_stay(db):
-    case, _ = chosen_case(db, 0, alternatives=0)
-    finish_choice(db, Agent().client, KEY, case.case_id, NOW)
-
-    (shown,) = load_demo(db, NOW)["cases"]
-
-    assert shown["hotel"][0].endswith("(cancelled)")
 
 
 @pytest.mark.parametrize(

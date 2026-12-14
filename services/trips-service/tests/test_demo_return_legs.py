@@ -1,4 +1,5 @@
-"""The demo page lists the return legs too (a separate group), and a return flight can be cancelled or delayed.
+"""The demo page lists the return legs too (in the same list, with their own mark), and a return flight can be
+cancelled or delayed.
 
 The suppliers-sim client is a fake on a MockTransport and the queue is moto: no network, no AWS."""
 
@@ -67,62 +68,61 @@ def post(api, path, flight_id, **extra):
     return api.post(path, content=body, headers=FORM, follow_redirects=False)
 
 
-def split_groups(html: str) -> tuple[str, str]:
-    """(the outbound part, the return part) of the page, cut at the headings of the two flight tables."""
-    out_start = html.index("Flights with active bookings: outbound")
-    ret_start = html.index("Flights with active bookings: return")
-    timers = html.index("<h2>Timers</h2>")
-    assert out_start < ret_start < timers
-    return html[out_start:ret_start], html[ret_start:timers]
+def rows(html: str) -> list[str]:
+    """The flight rows of the page, in page order."""
+    return re.findall(r'<div class="flight">.*?</form>', html, flags=re.S)
 
 
-# ---------- the page lists both groups ----------
+def numbers(html: str, mark: str) -> list[str]:
+    """The flight numbers of the rows with this direction mark, in page order."""
+    return [re.search(r'class="number">([^<]*)<', row).group(1) for row in rows(html) if mark in row]
 
 
-def test_the_page_lists_outbound_and_return_flights_in_two_groups_with_headings(api, db):
+# ---------- the page lists both directions ----------
+
+
+def test_the_page_lists_outbound_and_return_flights_with_their_own_mark(api, db):
     add_flight_with_booking(db, flight_number="6HOUT", **in_days(3))
     add_return(db, "6HRET")
-    outbound, returns = split_groups(api.get("/demo").text)
-    assert "6HOUT" in outbound and "6HRET" not in outbound
-    assert "6HRET" in returns and "6HOUT" not in returns
+    html = api.get("/demo").text
+    assert numbers(html, "↗") == ["6HOUT"]
+    assert numbers(html, "↘") == ["6HRET"]
 
 
-def test_every_return_row_has_a_clear_label_and_every_outbound_row_has_none(api, db):
+def test_every_row_says_its_leg_to_a_screen_reader(api, db):
     add_flight_with_booking(db, flight_number="6HOUT", **in_days(3))
     add_return(db, "6HRET")
-    outbound, returns = split_groups(api.get("/demo").text)
-    assert returns.count("Return flight") >= 1 and "Return leg of a round trip" in returns
-    assert "Return leg of a round trip" not in outbound
+    outbound, returns = rows(api.get("/demo").text)
+    assert "Outbound flight" in outbound and "Return flight" not in outbound
+    assert "Return flight" in returns and "Outbound flight" not in returns
 
 
-def test_a_return_row_shows_the_route_into_ben_gurion_and_both_buttons(api, db):
+def test_a_return_row_shows_the_destination_and_both_buttons(api, db):
     flight_id = add_return(db, "6HRET")
-    _, returns = split_groups(api.get("/demo").text)
-    assert "TLV to Ben Gurion" in returns  # direction A: it arrives at Ben Gurion
-    assert 'action="/demo/cancel"' in returns and "Cancel" in returns
-    assert 'formaction="/demo/delay"' in returns  # the delay buttons are on the return rows too
-    assert flight_ids(returns) == [flight_id]
+    (row,) = rows(api.get("/demo").text)
+    assert '<span class="city">TLV</span>' in row  # the city it arrives from
+    assert 'action="/demo/cancel"' in row and "Cancel" in row
+    assert 'formaction="/demo/delay"' in row  # the delay buttons are on the return rows too
+    assert flight_ids(row) == [flight_id]
 
 
-def test_a_page_with_no_return_flights_says_so(api, db):
-    add_flight_with_booking(db, flight_number="6HOUT", **in_days(3))
-    _, returns = split_groups(api.get("/demo").text)
-    assert "No return flights." in returns
+def test_a_page_with_no_flights_says_so(api):
+    html = api.get("/demo").text
+    assert "No flights." in html and rows(html) == []
 
 
-def test_the_return_group_is_in_time_order(api, db):
+def test_the_return_flights_are_in_time_order(api, db):
     add_return(db, "6HLATE", scheduled_time=NOW + timedelta(days=11))
     add_return(db, "6HSOON", scheduled_time=NOW + timedelta(days=4))
-    _, returns = split_groups(api.get("/demo").text)
-    assert returns.index("6HSOON") < returns.index("6HLATE")
+    assert numbers(api.get("/demo").text, "↘") == ["6HSOON", "6HLATE"]
 
 
-def test_the_scenario_return_flight_9004_is_first_of_the_return_group(api, db):
+def test_the_scenario_return_flight_9004_is_listed_even_past_the_row_limit(api, db, monkeypatch):
+    monkeypatch.setattr("app.demo.MAX_ROWS", 3)
     for n in range(5):
         add_return(db, f"6HR{n}", scheduled_time=NOW + timedelta(days=4, hours=n))
     add_return(db, "9004", scheduled_time=NOW + timedelta(days=30))
-    _, returns = split_groups(api.get("/demo").text)
-    assert returns.index("9004") < returns.index("6HR0")
+    assert numbers(api.get("/demo").text, "↘") == ["6HR0", "6HR1", "9004"]  # by time, so it is last
 
 
 def test_only_active_confirmed_future_return_flights_are_listed(api, db):
@@ -133,13 +133,10 @@ def test_only_active_confirmed_future_return_flights_are_listed(api, db):
     cancelled = add_return(db, "6HRCAN", **when)
     db.execute("UPDATE segment SET status = 'cancelled' WHERE flight_id = %s", (cancelled,))
     db.commit()
-    _, returns = split_groups(api.get("/demo").text)
-    assert "6HROK" in returns
-    for hidden in ("6HRREF", "6HRPAST", "6HRCAN"):
-        assert hidden not in returns
+    assert numbers(api.get("/demo").text, "↘") == ["6HROK"]
 
 
-def test_the_page_shows_no_traveler_data_for_either_group(api, db):
+def test_the_page_shows_no_traveler_data_for_either_direction(api, db):
     add_flight_with_booking(db, flight_number="6HOUT", **in_days(3))
     add_return(db, "6HRET")
     html = api.get("/demo").text
@@ -154,20 +151,20 @@ def test_return_flights_are_not_pushed_out_by_a_full_outbound_group(api, db):
     # 201 outbound flights soon, one return flight later: the outbound group is full, the return one still shows.
     for i in range(1, MAX_ROWS + 2):
         add_flight_with_booking(db, flight_number=f"N{i:03d}", scheduled_time=NOW + timedelta(hours=i))
-    return_id = add_return(db, "6HRET", scheduled_time=NOW + timedelta(days=11))
-    outbound, returns = split_groups(api.get("/demo").text)
-    assert len(flight_ids(outbound)) == MAX_ROWS
-    assert flight_ids(returns) == [return_id]
+    add_return(db, "6HRET", scheduled_time=NOW + timedelta(days=11))
+    html = api.get("/demo").text
+    assert len(numbers(html, "↗")) == MAX_ROWS
+    assert numbers(html, "↘") == ["6HRET"]
 
 
 def test_each_group_has_its_own_row_limit(api, db):
     add_flight_with_booking(db, flight_number="6HOUT", **in_days(1))
     for i in range(1, MAX_ROWS + 2):
         add_return(db, f"R{i:03d}", scheduled_time=NOW + timedelta(hours=i))
-    outbound, returns = split_groups(api.get("/demo").text)
-    assert "6HOUT" in outbound
-    assert len(flight_ids(returns)) == MAX_ROWS
-    assert "R200" in returns and "R201" not in returns
+    html = api.get("/demo").text
+    assert numbers(html, "↗") == ["6HOUT"]
+    returns = numbers(html, "↘")
+    assert len(returns) == MAX_ROWS and "R200" in returns and "R201" not in returns
 
 
 # ---------- cancel and delay of a return flight ----------

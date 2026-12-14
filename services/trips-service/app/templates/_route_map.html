@@ -1,0 +1,25 @@
+{# The route map: inline SVG drawn from app/route_map.py. direction="ltr" keeps the labels in place on the Hebrew page,
+   and nothing is mirrored. No namespace attribute, font or file from outside. #}
+<div class="route-map">
+<svg viewBox="{{ map.view_box|join(" ") }}" direction="ltr" role="group" aria-label="{{ t("demo.map.label") }}">
+  {% for ring in map.rings %}
+  <circle class="ring" cx="{{ map.centre[0] }}" cy="{{ map.centre[1] }}" r="{{ ring.radius }}"/>
+  <text class="ring-text" x="{{ ring.x }}" y="{{ ring.y }}">{{ ring.text }}</text>
+  {% endfor %}
+  {# Only the destinations with flights today have a route line. #}
+  {% for d in map.destinations if d.busy %}
+  <path class="route busy" d="{{ d.path }}" stroke-width="{{ d.width }}"/>
+  {% endfor %}
+  {% for d in map.destinations %}
+  <a href="{{ d.href }}" aria-label="{{ d.name }}">
+    <title>{{ d.name }}</title>
+    {% if d.leader %}<line class="leader" x1="{{ d.x }}" y1="{{ d.y }}" x2="{{ d.leader[0] }}" y2="{{ d.leader[1] }}"/>{% endif %}
+    <circle class="dot {{ "busy" if d.busy else "quiet" }}" cx="{{ d.x }}" cy="{{ d.y }}" r="{{ d.radius }}"/>
+    {% if d.busy %}<text class="place" x="{{ d.label_x }}" y="{{ d.label_y }}" text-anchor="{{ d.anchor }}">{{ d.text }}</text>{% endif %}
+  </a>
+  {% endfor %}
+  <circle class="home" cx="{{ map.centre[0] }}" cy="{{ map.centre[1] }}" r="10"/>
+  <circle class="home-ring" cx="{{ map.centre[0] }}" cy="{{ map.centre[1] }}" r="18"/>
+  <text class="place" x="{{ map.centre[0] + 16 }}" y="{{ map.centre[1] + 30 }}">TLV</text>
+</svg>
+</div>
